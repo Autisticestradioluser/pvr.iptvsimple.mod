@@ -1,3 +1,16 @@
+v22.6.5.20260929
+- Deliver the reconnect-augmented stream URL to Kodi on the built-in inputstream path.
+  It was built and then discarded in favour of the bare URL, so no reconnect option ever
+  reached FFmpeg and any origin-side connection event ended the stream permanently instead
+  of being recovered inside a single av_read_frame.
+- Match existing reconnect options only on a real option boundary, so an option whose name is
+  a prefix of another (an existing "myreconnect=") no longer suppresses it.
+- Add |seekable=0 alongside reconnect_streamed=1 so reconnects go to the live edge rather than
+  seeking to a byte offset that has already moved on.
+- Keep reconnect_delay_max at 4294 (never give up). FFmpeg abandons the stream on the first
+  backoff rung exceeding this value, so a low cap turns a survivable outage into a dead channel.
+- Log the delivered URL at INFO so the option set is visible at the default log level.
+
 v22.6.5
 - Updated zlib from 1.3.1 to 1.3.2
 - Updated XZ from 5.4.3 to 5.8.4

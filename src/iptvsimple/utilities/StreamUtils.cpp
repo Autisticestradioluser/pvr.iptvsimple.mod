@@ -92,7 +92,11 @@ void StreamUtils::SetAllStreamProperties(std::vector<kodi::addon::PVRStreamPrope
     {
       std::string ffmpegStreamURL = StreamUtils::GetURLWithFFmpegReconnectOptions(streamURL, streamType, channel.GetProperty(PVR_STREAM_PROPERTY_INPUTSTREAM), channel.GetProperty("http-reconnect") == "true" , settings);
 
-      properties.emplace_back(PVR_STREAM_PROPERTY_STREAMURL, streamURL);
+      // Deliver the reconnect-augmented URL, not the bare one. Storing streamURL here means
+      // no reconnect option ever reaches FFmpeg, so any origin-side connection event ends the
+      // stream (AVERROR(EIO) -> Kodi Flush(), with nothing re-opening it) instead of being
+      // absorbed inside a single av_read_frame.
+      properties.emplace_back(PVR_STREAM_PROPERTY_STREAMURL, ffmpegStreamURL);
       if (!channel.HasMimeType() && StreamUtils::HasMimeType(streamType))
         properties.emplace_back(PVR_STREAM_PROPERTY_MIMETYPE, StreamUtils::GetMimeType(streamType));
 
@@ -207,7 +211,8 @@ void StreamUtils::SetAllStreamProperties(std::vector<kodi::addon::PVRStreamPrope
     {
       std::string ffmpegStreamURL = StreamUtils::GetURLWithFFmpegReconnectOptions(streamURL, streamType, mediaEntry.GetProperty(PVR_STREAM_PROPERTY_INPUTSTREAM), mediaEntry.GetProperty("http-reconnect") == "true" , settings);
 
-      properties.emplace_back(PVR_STREAM_PROPERTY_STREAMURL, streamURL);
+      // Deliver the reconnect-augmented URL, not the bare one. See the channel path above.
+      properties.emplace_back(PVR_STREAM_PROPERTY_STREAMURL, ffmpegStreamURL);
       if (!mediaEntry.HasMimeType() && StreamUtils::HasMimeType(streamType))
         properties.emplace_back(PVR_STREAM_PROPERTY_MIMETYPE, StreamUtils::GetMimeType(streamType));
 
@@ -437,13 +442,19 @@ std::string StreamUtils::GetURLWithFFmpegReconnectOptions(const std::string& str
   if (WebUtils::IsHttpUrl(streamUrl) && SupportsFFmpegReconnect(streamType, inputstreamName) &&
       (hasHTTPReconnect|| settings->UseFFmpegReconnect()))
   {
-    newStreamUrl = AddHeaderToStreamUrl(newStreamUrl, "reconnect", "1");
+    newStreamUrl = AddProtocolOptionToStreamUrl(newStreamUrl, "reconnect", "1");
     if (streamType != StreamType::HLS)
-      newStreamUrl = AddHeaderToStreamUrl(newStreamUrl, "reconnect_at_eof", "1");
-    newStreamUrl = AddHeaderToStreamUrl(newStreamUrl, "reconnect_streamed", "1");
-    newStreamUrl = AddHeaderToStreamUrl(newStreamUrl, "reconnect_delay_max", "4294");
+      newStreamUrl = AddProtocolOptionToStreamUrl(newStreamUrl, "reconnect_at_eof", "1");
+    newStreamUrl = AddProtocolOptionToStreamUrl(newStreamUrl, "reconnect_streamed", "1");
+    // FFmpeg's backoff ladder is 0,1,3,7,15,31,... and it gives up (AVERROR(EIO), which Kodi
+    // turns into a permanent dead channel) on the first rung exceeding this value. 4294 means
+    // "never give up"; a low value turns a survivable outage into a dead channel.
+    newStreamUrl = AddProtocolOptionToStreamUrl(newStreamUrl, "reconnect_delay_max", "4294");
+    // Pin reconnects to the live edge: without it FFmpeg may seek to the start of a URL that
+    // has already moved on. Only meaningful together with reconnect_streamed=1.
+    newStreamUrl = AddProtocolOptionToStreamUrl(newStreamUrl, "seekable", "0");
 
-    Logger::Log(LogLevel::LEVEL_DEBUG, "%s - FFmpeg Reconnect Stream URL: %s", __FUNCTION__, WebUtils::RedactUrl(newStreamUrl).c_str());
+    Logger::Log(LogLevel::LEVEL_INFO, "%s - FFmpeg Reconnect Stream URL: %s", __FUNCTION__, WebUtils::RedactUrl(newStreamUrl).c_str());
   }
 
   return newStreamUrl;
@@ -452,6 +463,33 @@ std::string StreamUtils::GetURLWithFFmpegReconnectOptions(const std::string& str
 std::string StreamUtils::AddHeaderToStreamUrl(const std::string& streamUrl, const std::string& headerName, const std::string& headerValue)
 {
   return StreamUtils::AddHeader(streamUrl, headerName, headerValue, false);
+}
+
+// FFmpeg protocol options travel as Kodi protocol options (|key=value&key2=value2): Kodi's
+// CURL::Parse routes "?query" into GetOptions() and only the "|" segment into
+// GetProtocolOptions(), and both ISF's and Kodi's GetFFMpegOptionsFromInput() build the
+// FFmpeg dictionary from GetProtocolOptions() alone.
+std::string StreamUtils::AddProtocolOptionToStreamUrl(const std::string& streamUrl, const std::string& optionName, const std::string& optionValue)
+{
+  std::string newUrl = streamUrl;
+
+  // Kodi protocol options live after the "|" separator as key=value pairs joined by "&".
+  size_t pipePos = newUrl.find('|');
+  if (pipePos == std::string::npos)
+    return newUrl + "|" + optionName + "=" + optionValue;
+
+  // Only look for an existing occurrence inside the pipe segment, and only when it is a
+  // real option boundary (start of segment, or just after '&'), so a name cannot match
+  // inside a longer one such as "myreconnect=".
+  size_t pos = newUrl.find(optionName + "=", pipePos);
+  while (pos != std::string::npos)
+  {
+    if (pos == pipePos + 1 || newUrl[pos - 1] == '&')
+      return newUrl; // already present
+    pos = newUrl.find(optionName + "=", pos + 1);
+  }
+
+  return newUrl + "&" + optionName + "=" + optionValue;
 }
 
 std::string StreamUtils::AddHeader(const std::string& headerTarget, const std::string& headerName, const std::string& headerValue, bool encodeHeaderValue)

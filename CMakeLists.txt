@@ -3,6 +3,21 @@ project(pvr.iptvsimple)
 
 set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} ${PROJECT_SOURCE_DIR})
 
+# The superbuild's -DCMAKE_PREFIX_PATH gets clobbered by the toolchain (list
+# semicolons split the -D argument), and the NDK toolchain sets
+# CMAKE_FIND_ROOT_PATH_MODE_{LIBRARY,INCLUDE}=ONLY, which re-roots every
+# find_path/find_library under the sysroot and hides the host-side depends tree.
+# Point the searches at the depends explicitly; ADDON_DEPENDS_PATH is set by
+# xbmc's cmake/addons and forwarded reliably.
+if(ADDON_DEPENDS_PATH)
+  list(APPEND CMAKE_PREFIX_PATH ${ADDON_DEPENDS_PATH})
+  list(APPEND CMAKE_INCLUDE_PATH ${ADDON_DEPENDS_PATH}/include)
+  list(APPEND CMAKE_LIBRARY_PATH ${ADDON_DEPENDS_PATH}/lib)
+  set(CMAKE_FIND_ROOT_PATH "${ADDON_DEPENDS_PATH};${CMAKE_FIND_ROOT_PATH}")
+  set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY BOTH)
+  set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE BOTH)
+endif()
+
 find_package(Kodi REQUIRED)
 find_package(pugixml REQUIRED)
 find_package(ZLIB REQUIRED)
