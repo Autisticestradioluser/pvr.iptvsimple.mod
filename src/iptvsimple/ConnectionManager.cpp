@@ -9,6 +9,7 @@
 
 #include "IConnectionListener.h"
 #include "InstanceSettings.h"
+#include "XtreamCodes.h"
 #include "utilities/Logger.h"
 #include "utilities/WebUtils.h"
 
@@ -142,6 +143,10 @@ void ConnectionManager::Process()
     const std::string url = m_settings->GetM3ULocation();
     int tcpTimeout = m_settings->GetConnectioncCheckTimeoutSecs();
     bool isLocalPath = m_settings->GetM3UPathType() == PathType::LOCAL_PATH;
+    // The server itself refuses unauthenticated requests
+    const std::string checkUrl = m_settings->GetM3UPathType() == PathType::XTREAM_CODES
+                                     ? XtreamCodes::GetApiUrl(m_settings)
+                                     : url;
 
     /* URL is set */
     if (url.empty())
@@ -152,12 +157,17 @@ void ConnectionManager::Process()
     }
 
     /* Connect */
-    if ((firstRun || !m_onStartupOnly) && !WebUtils::Check(url, tcpTimeout, isLocalPath))
+    if ((firstRun || !m_onStartupOnly) && !WebUtils::Check(checkUrl, tcpTimeout, isLocalPath))
     {
       /* Unable to connect */
       if (retryAttempt == 0)
         Logger::Log(LogLevel::LEVEL_ERROR, "%s - unable to connect to: %s", __func__, url.c_str());
       SetState(PVR_CONNECTION_STATE_SERVER_UNREACHABLE);
+
+      // The next check reconnects through a backup server if one answers
+      if (m_settings->GetM3UPathType() == PathType::XTREAM_CODES &&
+          XtreamCodes::SelectReachableServer(m_settings, tcpTimeout))
+        continue;
 
       // Retry a few times with a short interval, after that with the default timeout
       if (++retryAttempt <= FAST_RECONNECT_ATTEMPTS)

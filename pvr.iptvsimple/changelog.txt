@@ -1,3 +1,12 @@
+v22.7.1
+- Added backup servers for Xtream Codes logins
+- Wait for a free connection before opening an Xtream Codes stream
+
+v22.7.0
+- Added Xtream Codes login as a playlist location
+- Added option to reload when local M3U/XMLTV files change
+- Updated translations
+
 v22.6.5.20260929
 - Deliver the reconnect-augmented stream URL to Kodi on the built-in inputstream path.
   It was built and then discarded in favour of the bare URL, so no reconnect option ever
