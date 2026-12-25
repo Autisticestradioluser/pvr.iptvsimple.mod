@@ -1,0 +1,45 @@
+/// Tests for the pvr_iptvsimple catchup helper port, mirroring the anonymous
+/// namespace predicates in `src/iptvsimple/data/Channel.cpp`.
+namespace pvr_iptvsimple
+
+test "is_valid_timeshifting_catchup_source with utc specifier" {
+    assert channel_utils.is_valid_timeshifting_catchup_source("{utc}", CatchupMode.DEFAULT) == true
+}
+
+test "is_valid_timeshifting_catchup_source only catchup-id is invalid" {
+    assert channel_utils.is_valid_timeshifting_catchup_source("{catchup-id}", CatchupMode.DEFAULT) == false
+}
+
+test "is_valid_timeshifting_catchup_source catchup-id plus other specifier is valid" {
+    assert channel_utils.is_valid_timeshifting_catchup_source("{catchup-id}&{utc}", CatchupMode.DEFAULT) == true
+}
+
+test "is_valid_timeshifting_catchup_source VOD mode is invalid" {
+    assert channel_utils.is_valid_timeshifting_catchup_source("{start}", CatchupMode.VOD) == false
+    assert channel_utils.is_valid_timeshifting_catchup_source("{utc}", CatchupMode.VOD) == false
+}
+
+test "is_valid_timeshifting_catchup_source no specifiers is invalid" {
+    assert channel_utils.is_valid_timeshifting_catchup_source("", CatchupMode.DEFAULT) == false
+    assert channel_utils.is_valid_timeshifting_catchup_source("plain-text", CatchupMode.DEFAULT) == false
+}
+
+test "find_catchup_source_granularity_seconds one-second specifiers" {
+    // `${start}` is a literal dollar-start in C++ format strings; Blood treats
+    // `${...}` as interpolation, so build those specifiers from '$' scalar.
+    let dollar: str = std.text.from_scalar(36u32)
+    let spec: str = "${dollar}{start}"
+    let spec_fmt: str = "${dollar}{start:format}"
+    assert channel_utils.find_catchup_source_granularity_seconds("{utc}") == 1u64
+    assert channel_utils.find_catchup_source_granularity_seconds("{utc:format}") == 1u64
+    assert channel_utils.find_catchup_source_granularity_seconds(spec) == 1u64
+    assert channel_utils.find_catchup_source_granularity_seconds(spec_fmt) == 1u64
+    assert channel_utils.find_catchup_source_granularity_seconds("{S}") == 1u64
+    assert channel_utils.find_catchup_source_granularity_seconds("{offset:1}") == 1u64
+}
+
+test "find_catchup_source_granularity_seconds defaults to 60" {
+    assert channel_utils.find_catchup_source_granularity_seconds("{catchup-id}") == 60u64
+    assert channel_utils.find_catchup_source_granularity_seconds("") == 60u64
+    assert channel_utils.find_catchup_source_granularity_seconds("plain") == 60u64
+}

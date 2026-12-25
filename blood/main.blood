@@ -1,0 +1,8 @@
+/// Test entry point for the pvr_iptvsimple_web_utils package.
+/// All real logic is tested in web_utils_tests.blood; this file exists only to satisfy
+/// the Blood package entry requirement.
+namespace pvr_iptvsimple_web_utils
+
+pub fn main() {
+    // No-op: run `blood test` to execute the test suite.
+}

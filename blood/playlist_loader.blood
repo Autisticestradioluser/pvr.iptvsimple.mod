@@ -1,0 +1,47 @@
+/// Blood port of `PlaylistLoader::ReadMarkerValue` from
+/// `src/iptvsimple/PlaylistLoader.cpp` — extracts the value of an M3U marker
+/// (e.g. `tvg-id="..."`, `group-title="..."`) with quote-aware delimiter
+/// handling. Zero Kodi/framework dependencies — pure byte/string logic.
+namespace pvr_iptvsimple
+
+/// Extracts the value of `marker_name` in `line`.
+///
+/// When `is_check_delimiters` is true the value runs to the next whitespace,
+/// or to the closing quote when it opens with one; `group-title` values
+/// without an opening quote return the rest of the line (groups use
+/// semi-colons, not spaces, as delimiters). When false, the whole remainder of
+/// the line after the marker is returned. Returns `""` when the marker is
+/// absent or nothing follows it.
+///
+/// Mirrors `PlaylistLoader::ReadMarkerValue`.
+pub fn playlist_loader.read_marker_value(line: str, marker_name: str, is_check_delimiters: bool) -> str {
+    let marker_start: u64 = find_substr(line, marker_name)
+    if marker_start == std.text.len(line) { return "" }
+    let after_marker: u64 = marker_start + std.text.len(marker_name)
+    if after_marker >= std.text.len(line) { return "" }
+
+    // `#EXTGRP:` values without an opening quote return the rest of the line:
+    // groups use semi-colons, not spaces, as delimiters.
+    if marker_name == "#EXTGRP:" && std.text.byte(line, after_marker) != 34u8 {
+        return line[after_marker..std.text.len(line)].clone()
+    }
+
+    if !is_check_delimiters {
+        return line[after_marker..std.text.len(line)].clone()
+    }
+
+    let quote_opened: bool = std.text.byte(line, after_marker) == 34u8 // '"'
+    let value_start: u64 = match quote_opened {
+        true => after_marker + 1u64, // skip the opening quote, like C++'s markerStart++
+        false => after_marker,
+    }
+    let search_byte: u8 = match quote_opened {
+        true => 34u8,
+        false => 32u8, // ' '
+    }
+    let marker_end: u64 = match std.text.find_byte_from(line, value_start, |b: u8| -> bool { b == search_byte }) {
+        Option.Some(p) => p,
+        Option.None => std.text.len(line),
+    }
+    line[value_start..marker_end].clone()
+}

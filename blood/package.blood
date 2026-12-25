@@ -1,0 +1,9 @@
+/// Blood package manifest for the pvr.iptvsimple WebUtils port.
+///
+/// Mirrors `src/iptvsimple/utilities/WebUtils.cpp` (URL encode/decode/is_encoded) in pure
+/// Blood, with zero Kodi/framework dependencies.
+Package {
+    name: "pvr_iptvsimple_web_utils"
+    src: "."
+    entry: "pvr_iptvsimple_web_utils.main"
+}

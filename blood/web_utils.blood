@@ -1,0 +1,42 @@
+/// Blood port of pvr.iptvsimple's `src/iptvsimple/utilities/WebUtils.cpp` URL helpers.
+///
+/// Ported functions (zero Kodi/framework dependencies — pure byte loops, hot on every
+/// stream URL / credential construction):
+///
+/// - `url_encode`   — percent-encode, keeping alnum + `-_.~` (matches C++ `WebUtils::UrlEncode`)
+/// - `url_decode`   — decode `%XX` and `+`→space (matches C++ `WebUtils::UrlDecode`)
+/// - `is_encoded`   — true when decoding changes the string (matches C++ `WebUtils::IsEncoded`)
+///
+/// Blood mappings:
+/// - C++ `std::ostringstream` + `std::isalnum` loop → `std.enc.push_percent` with
+///   `std.enc.PercentSet.Component` (keeps alnum, `-`, `.`, `_`, `~`)
+/// - C++ `%XX`/`+` loop → `std.enc.push_percent_decode_form` (+ as space, strict hex)
+/// - C++ `UrlDecode(value) != value` → decode and compare
+namespace pvr_iptvsimple
+
+/// Percent-encode `value`, keeping ASCII alphanumerics and `-_.~` verbatim and escaping
+/// every other byte as uppercase `%XX`. Mirrors `WebUtils::UrlEncode`.
+pub fn web_utils.url_encode(value: str) -> str {
+    let out: str = std.text.with_capacity(value.len)
+    std.enc.push_percent(mut out, value, std.enc.PercentSet.Component)
+    out
+}
+
+/// Percent-decode `value`: `%XX` → byte, `+` → space. Mirrors `WebUtils::UrlDecode`.
+/// Fails `std.Malformed` at a truncated or invalid `%XX` escape.
+pub fn web_utils.url_decode(value: str) -> str fails { std.Malformed } {
+    let out: str = std.text.with_capacity(value.len)
+    std.enc.push_percent_decode_form(mut out, value)?
+    out
+}
+
+/// Returns `true` when percent-decoding `value` changes the string. Mirrors
+/// `WebUtils::IsEncoded` (`UrlDecode(value) != value`). A decode failure (malformed `%XX`)
+/// is treated as "not encoded" — the C++ decoder is lenient and never fails, so a strict
+/// Blood failure means there's nothing useful to detect.
+pub fn web_utils.is_encoded(value: str) -> bool {
+    try {
+        let decoded: str = web_utils.url_decode(value)?
+        decoded != value
+    } catch { std.Malformed { .. } => false }
+}

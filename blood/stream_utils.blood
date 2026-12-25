@@ -1,0 +1,205 @@
+/// Blood port of pvr.iptvsimple's `src/iptvsimple/utilities/StreamUtils.cpp` —
+/// stream type classification (`GetStreamType`) and option-URL manipulation
+/// (`AddProtocolOptionToStreamUrl`, `GetUrlEncodedProtocolOptions`).
+///
+/// Ported functions (zero Kodi/framework dependencies — pure string logic):
+///
+/// - `stream_utils.get_stream_type` — classify URL/mime into StreamType
+///   (HLS/DASH/SMOOTH_STREAMING/TS/PLUGIN/MIME_TYPE_UNRECOGNISED/OTHER_TYPE)
+/// - `stream_utils.add_protocol_option_to_stream_url` — insert FFmpeg protocol
+///   options into pipe-separated protocol-options segment, deduping by name
+/// - `stream_utils.get_url_encoded_protocol_options` — split ampersand-joined
+///   protocol options, percent-encode values, reassemble pipe-separated
+///
+/// Blood mappings:
+/// - C++ `StringUtils::StartsWith` → local `starts_with` helper (byte compare)
+/// - C++ `std::string::find` substring search → local `find_substr`
+/// - C++ `str::find` boundary checks → byte comparison helpers
+namespace pvr_iptvsimple
+
+/// StreamType enum (mirrors `iptvsimple::StreamType`).
+@derive(std.Eq, Copy)
+pub enum StreamType {
+    HLS,
+    DASH,
+    SMOOTH_STREAMING,
+    TS,
+    PLUGIN,
+    MIME_TYPE_UNRECOGNISED,
+    OTHER_TYPE,
+}
+
+/// Returns `true` when `haystack` starts with `prefix`.
+@inline
+priv fn starts_with(haystack: str, prefix: str) -> bool {
+    if prefix.len > std.text.len(haystack) { return false }
+    let n: u64 = std.text.len(prefix)
+    let i: u64 = 0u64
+    while i < n {
+        if std.text.byte(haystack, i) != std.text.byte(prefix, i) { return false }
+        i = i + 1u64
+    }
+    true
+}
+
+/// Returns `true` when `haystack` contains `needle`. Returns `haystack.len` if absent.
+@inline
+priv fn find_substr(haystack: str, needle: str) -> u64 {
+    if needle.len == 0u64 { return 0u64 }
+    if std.text.len(haystack) < needle.len { return std.text.len(haystack) }
+    let hl: u64 = std.text.len(haystack)
+    let nl: u64 = needle.len
+    let limit: u64 = hl - nl
+    let i: u64 = 0u64
+    while i <= limit {
+        let matched: bool = true
+        let j: u64 = 0u64
+        while j < nl {
+            if std.text.byte(haystack, i + j) != std.text.byte(needle, j) { matched = false; break }
+            j = j + 1u64
+        }
+        if matched { return i }
+        i = i + 1u64
+    }
+    hl
+}
+
+/// Returns the substring of `haystack` starting at `from`, or `""` if `from >= len`.
+@inline
+priv fn substring_from(haystack: str, from: u64) -> str {
+    if from >= std.text.len(haystack) { return "" }
+    haystack[from..].clone()
+}
+
+/// Returns `true` when `haystack` contains `needle` at or after `from`.
+/// Mirrors C++ boundary matching (`find(needle) >= from`).
+@inline
+priv fn contains_from(haystack: str, needle: str, from: u64) -> bool {
+    let pos: u64 = find_substr_from(haystack, needle, from)
+    pos != std.text.len(haystack)
+}
+
+/// Returns the index of the first occurrence of `needle` in `haystack` at or after
+/// `from`, or `haystack.len` when absent.
+@inline
+priv fn find_substr_from(haystack: str, needle: str, from: u64) -> u64 {
+    let hl: u64 = std.text.len(haystack)
+    if from >= hl { return hl }
+    // Search in the substring starting at `from`
+    let sub: str = substring_from(haystack, from)
+    let found: u64 = find_substr(sub, needle)
+    if found == std.text.len(sub) { return hl }
+    from + found
+}
+
+/// Returns `true` when `url` ends with `suffix`.
+@inline
+priv fn ends_with(haystack: str, suffix: str) -> bool {
+    if std.text.len(haystack) < suffix.len { return false }
+    let hl: u64 = std.text.len(haystack)
+    let sl: u64 = suffix.len
+    let i: u64 = 0u64
+    while i < sl {
+        if std.text.byte(haystack, hl - sl + i) != std.text.byte(suffix, i) { return false }
+        i = i + 1u64
+    }
+    true
+}
+
+
+/// Returns `true` when `haystack` contains `needle`.
+@inline
+priv fn contains(haystack: str, needle: str) -> bool {
+    find_substr(haystack, needle) != std.text.len(haystack)
+}
+
+/// Classifies a stream URL / mime type into a `StreamType`.
+/// Mirrors `StreamUtils::GetStreamType`.
+pub fn stream_utils.get_stream_type(url: str, mime_type: str, is_catchup_ts_stream: bool) -> StreamType {
+    if starts_with(url, "plugin://") { return StreamType.PLUGIN }
+    if contains(url, ".m3u8") || mime_type == "application/x-mpegURL" || mime_type == "application/vnd.apple.mpegurl" {
+        return StreamType.HLS
+    }
+    if contains(url, ".mpd") || mime_type == "application/xml+dash" {
+        return StreamType.DASH
+    }
+    if contains(url, ".ism") && !contains(url, ".ismv") && !contains(url, ".isma") {
+        return StreamType.SMOOTH_STREAMING
+    }
+    if mime_type == "video/mp2t" || is_catchup_ts_stream { return StreamType.TS }
+    if !mime_type.is_empty() { return StreamType.MIME_TYPE_UNRECOGNISED }
+    return StreamType.OTHER_TYPE
+}
+
+
+/// Appends `header_name=header_value` to a pipe-separated header target,
+/// matching C++ `StreamUtils::AddHeader`. When `encode_header_value` is true the
+/// value is percent-encoded via `web_utils.url_encode`.
+pub fn stream_utils.add_header(target: str, header_name: str, header_value: str, encode_header_value: bool) -> str {
+    let found: u64 = find_substr(target, "|")
+    let has_protocol_options: bool = found != std.text.len(target)
+    if has_protocol_options {
+        // Duplicate check: name already present after the pipe separator.
+        let needle: str = "${header_name}="
+        let pos: u64 = find_substr_from(target, needle, found + 1u64)
+        if pos < std.text.len(target) { return target.clone() }
+    }
+    let value: str = ""
+    if encode_header_value { value = web_utils.url_encode(header_value) } else { value = header_value.clone() }
+    if has_protocol_options {
+        return "${target}&${header_name}=${value}"
+    }
+    return "${target}|${header_name}=${value}"
+}
+
+/// Inserts an FFmpeg protocol option into the pipe-separated protocol-options
+/// segment of a stream URL, deduplicating by name with boundary matching
+/// (start of segment or after '&').
+pub fn stream_utils.add_protocol_option_to_stream_url(stream_url: str, option_name: str, option_value: str) -> str {
+    // No pipe: append "|name=value".
+    let pipe_pos: u64 = find_substr(stream_url, "|")
+    if pipe_pos == std.text.len(stream_url) {
+        return "${stream_url}|${option_name}=${option_value}"
+    }
+    // Search for "name=" starting at the pipe position; only a real option
+    // boundary (start of segment, or just after '&') counts as a match.
+    let needle: str = "${option_name}="
+    let pos: u64 = find_substr_from(stream_url, needle, pipe_pos)
+    while pos < std.text.len(stream_url) {
+        if pos == pipe_pos + 1u64 || std.text.byte(stream_url, pos - 1u64) == 38u8 {
+            return stream_url.clone() // already present
+        }
+        pos = find_substr_from(stream_url, needle, pos + 1u64)
+    }
+    return "${stream_url}&${option_name}=${option_value}"
+}
+
+/// Re-encodes protocol options given as "&"-joined `name=value` pairs:
+/// splits on '&', percent-encodes each value, dedupes by name, and returns
+/// the options joined by '&' (without the leading '|').
+pub fn stream_utils.get_url_encoded_protocol_options(protocol_options: str) -> str {
+    let encoded: str = ""
+    let n: u64 = std.text.len(protocol_options)
+    let i: u64 = 0u64
+    while i < n {
+        // Find the next '&' at or after i.
+        let amp: u64 = find_substr_from(protocol_options, "&", i)
+        let end: u64 = amp
+        if amp >= n { end = n }
+        let part: str = protocol_options[i..end].clone()
+        // Parse "name=value"; skip parts without '='.
+        let eq: u64 = find_substr(part, "=")
+        if eq < std.text.len(part) {
+            let name: str = part[0..eq].clone()
+            let value: str = part[eq + 1u64..std.text.len(part)].clone()
+            encoded = stream_utils.add_header(encoded, name, value, true)
+        }
+        if amp >= n { break }
+        i = amp + 1u64
+    }
+    // Strip the leading '|' that add_header prepends.
+    if std.text.len(encoded) > 0u64 && std.text.byte(encoded, 0u64) == 124u8 {
+        encoded = encoded[1u64..std.text.len(encoded)].clone()
+    }
+    encoded
+}

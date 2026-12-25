@@ -1,0 +1,50 @@
+/// Tests for the pvr_iptvsimple `playlist_loader.read_marker_value` port,
+/// mirroring `PlaylistLoader::ReadMarkerValue` in PlaylistLoader.cpp.
+///
+/// Note: callers pass markers including the trailing `=` (e.g. `tvg-id=`),
+/// so the extracted value starts right after the marker.
+namespace pvr_iptvsimple
+
+test "read_marker_value extracts a quoted marker value" {
+    assert playlist_loader.read_marker_value("x tvg-id=\"channel1\"", "tvg-id=", true) == "channel1"
+    assert playlist_loader.read_marker_value("x tvg-id=\"channel1\" tvg-name=\"x\"", "tvg-id=", true) == "channel1"
+    assert playlist_loader.read_marker_value("x tvg-name=\"x\" tvg-id=\"channel1\"", "tvg-id=", true) == "channel1"
+}
+
+test "read_marker_value quoted value with no closing quote returns remainder" {
+    assert playlist_loader.read_marker_value("x tvg-id=\"channel1", "tvg-id=", true) == "channel1"
+}
+
+test "read_marker_value quoted group-title" {
+    assert playlist_loader.read_marker_value("x group-title=\"News;Sports\"", "group-title=", true) == "News;Sports"
+}
+
+test "read_marker_value #EXTGRP without quotes returns the remainder" {
+    assert playlist_loader.read_marker_value("#EXTGRP:News;Sports", "#EXTGRP:", true) == "News;Sports"
+}
+
+test "read_marker_value #EXTGRP quoted" {
+    assert playlist_loader.read_marker_value("#EXTGRP:\"News;Sports\"", "#EXTGRP:", true) == "News;Sports"
+}
+
+test "read_marker_value marker absent returns empty" {
+    assert playlist_loader.read_marker_value("nothing here", "tvg-id=", true) == ""
+    assert playlist_loader.read_marker_value("", "tvg-id=", true) == ""
+}
+
+test "read_marker_value nothing after marker returns empty" {
+    assert playlist_loader.read_marker_value("tvg-id=", "tvg-id=", true) == ""
+}
+
+test "read_marker_value unquoted value is delimited by space" {
+    assert playlist_loader.read_marker_value("x tvg-id=abc def", "tvg-id=", true) == "abc"
+    assert playlist_loader.read_marker_value("x tvg-id=abc", "tvg-id=", true) == "abc"
+}
+
+test "read_marker_value without delimiter check returns full remainder" {
+    assert playlist_loader.read_marker_value("tvg-id=abc def", "tvg-id=", false) == "abc def"
+}
+
+test "read_marker_value quoted value with spaces" {
+    assert playlist_loader.read_marker_value("x tvg-id=\"my channel 1\" extra", "tvg-id=", true) == "my channel 1"
+}

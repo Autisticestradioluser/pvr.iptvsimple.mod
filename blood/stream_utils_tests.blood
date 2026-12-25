@@ -1,0 +1,84 @@
+/// Tests for the pvr_iptvsimple StreamUtils Blood port, mirroring the C++
+/// `StreamUtils::GetStreamType` behavior.
+///
+/// C++ reference (src/iptvsimple/utilities/StreamUtils.cpp):
+///   - plugin:// prefix → PLUGIN
+///   - .m3u8 URL or HLS mime → HLS
+///   - .mpd URL or DASH mime → DASH
+///   - .ism URL (not .ismv/.isma) → SMOOTH_STREAMING
+///   - video/mp2t mime or isCatchupTSStream → TS
+///   - unrecognized non-empty mime → MIME_TYPE_UNRECOGNISED
+///   - otherwise → OTHER_TYPE
+namespace pvr_iptvsimple
+
+test "get_stream_type classifies HLS" {
+    assert stream_utils.get_stream_type("http://example.com/stream.m3u8", "", false) == StreamType.HLS
+    assert stream_utils.get_stream_type("http://example.com/stream", "application/x-mpegURL", false) == StreamType.HLS
+    assert stream_utils.get_stream_type("http://example.com/stream", "application/vnd.apple.mpegurl", false) == StreamType.HLS
+}
+
+test "get_stream_type classifies DASH" {
+    assert stream_utils.get_stream_type("http://example.com/stream.mpd", "", false) == StreamType.DASH
+    assert stream_utils.get_stream_type("http://example.com/stream", "application/xml+dash", false) == StreamType.DASH
+}
+
+test "get_stream_type classifies SMOOTH_STREAMING" {
+    assert stream_utils.get_stream_type("http://example.com/stream.ism", "", false) == StreamType.SMOOTH_STREAMING
+}
+
+test "get_stream_type does not classify .ismv as SMOOTH_STREAMING" {
+    assert stream_utils.get_stream_type("http://example.com/stream.ismv", "", false) != StreamType.SMOOTH_STREAMING
+}
+
+test "get_stream_type classifies TS via mime" {
+    assert stream_utils.get_stream_type("http://example.com/stream", "video/mp2t", false) == StreamType.TS
+}
+
+test "get_stream_type classifies TS via isCatchupTSStream" {
+    assert stream_utils.get_stream_type("http://example.com/catchup-source", "", true) == StreamType.TS
+}
+
+test "get_stream_type classifies PLUGIN" {
+    assert stream_utils.get_stream_type("plugin://iptv.example/channel", "", false) == StreamType.PLUGIN
+}
+
+test "get_stream_type unrecognized mime" {
+    assert stream_utils.get_stream_type("http://example.com/stream", "application/unknown", false) == StreamType.MIME_TYPE_UNRECOGNISED
+}
+
+test "get_stream_type other type" {
+    assert stream_utils.get_stream_type("http://example.com/stream", "", false) == StreamType.OTHER_TYPE
+}
+
+test "add_protocol_option_to_stream_url appends when no pipe" {
+    assert stream_utils.add_protocol_option_to_stream_url("http://example.com/stream", "reconnect", "1") == "http://example.com/stream|reconnect=1"
+}
+
+test "add_protocol_option_to_stream_url dedupes by name" {
+    assert stream_utils.add_protocol_option_to_stream_url("http://example.com/stream|reconnect=1", "reconnect", "0") == "http://example.com/stream|reconnect=1"
+}
+
+test "add_protocol_option_to_stream_url matches only at option boundary" {
+    assert stream_utils.add_protocol_option_to_stream_url("http://example.com/stream|myreconnect=1", "reconnect", "1") == "http://example.com/stream|myreconnect=1&reconnect=1"
+}
+
+test "add_protocol_option_to_stream_url appends to pipe segment" {
+    assert stream_utils.add_protocol_option_to_stream_url("http://example.com/stream|a=1", "reconnect", "1") == "http://example.com/stream|a=1&reconnect=1"
+}
+
+test "add_protocol_option_to_stream_url recognizes option at segment start" {
+    assert stream_utils.add_protocol_option_to_stream_url("http://example.com/stream|reconnect=1", "reconnect", "1") == "http://example.com/stream|reconnect=1"
+}
+
+test "get_url_encoded_protocol_options reassembles with encoded values" {
+    assert stream_utils.get_url_encoded_protocol_options("reconnect=1&seekable=0") == "reconnect=1&seekable=0"
+    assert stream_utils.get_url_encoded_protocol_options("reconnect=hello world") == "reconnect=hello%20world"
+}
+
+test "get_url_encoded_protocol_options dedupes by name" {
+    assert stream_utils.get_url_encoded_protocol_options("reconnect=1&reconnect=2") == "reconnect=1"
+}
+
+test "get_url_encoded_protocol_options skips parts without '='" {
+    assert stream_utils.get_url_encoded_protocol_options("junk&reconnect=1") == "reconnect=1"
+}

@@ -1,0 +1,237 @@
+/// Blood port of catchup URL formatting from `src/iptvsimple/CatchupController.cpp`
+/// (`FormatDateTime`, `FormatDateTimeNowOnly`, `FormatTime`, `FormatUtc`, `FormatUnits`).
+///
+/// Catchup format strings carry specifiers like `{Y}`, `{utc}`, `${start:%H:%M}`,
+/// `{duration:60}`, `{offset}`; this port substitutes them from epoch seconds.
+///
+/// Ported functions:
+///
+/// - `catchup.format_date_time`         — mirrors `FormatDateTime`
+/// - `catchup.format_date_time_now_only` — mirrors `FormatDateTimeNowOnly`
+///
+/// Plus the internal helpers `format_time_char`, `format_time_named`, `format_utc`,
+/// `format_units` mirroring the C++ same-named functions.
+///
+/// Blood mappings:
+/// - C++ `std::tm` + `strftime` → `std.time.utc` + `std.time.format_civil`
+///   (%Y %m %d %H %M %S supported)
+/// - C++ `time(0)` → `std.time.wall_ns`
+///
+/// Divergences from C++ (documented):
+/// - time is rendered in UTC via `std.time.utc`; C++ uses local time (`SafeLocaltime`).
+///   Blood 0.0.22 has no tzdb, so the local zone offset is not applied.
+/// - "now" comes from `std.time.wall_ns`, which needs `std.sys.Clock`; callers must
+///   provide `std.sys.Clock.Live`. These functions therefore declare `needs { std.sys.Clock }`.
+namespace pvr_iptvsimple
+
+/// Replaces the first occurrence of `needle` in `s` with `replacement`.
+@inline
+priv fn replace_first(s: str, needle: str, replacement: str) -> str {
+    let pos: u64 = find_substr(s, needle)
+    if pos == std.text.len(s) { return s.clone() }
+    let needle_len: u64 = std.text.len(needle)
+    return "${s[0..pos]}${replacement}${s[pos + needle_len..std.text.len(s)]}"
+}
+
+/// Replaces every occurrence of `needle` in `s` with `replacement`.
+@inline
+priv fn replace_all(s: str, needle: str, replacement: str) -> str {
+    let needle_len: u64 = std.text.len(needle)
+    let pos: u64 = find_substr(s, needle)
+    let out: str = s.clone()
+    while pos < std.text.len(out) {
+        out = "${out[0..pos]}${replacement}${out[pos + needle_len..std.text.len(out)]}"
+        pos = find_substr(out, needle)
+    }
+    out
+}
+
+/// Appends one strftime-style specifier mapping to `s`; non-specifier bytes pass through.
+@inline
+priv fn push_specifier(s: str, c: u8) -> str {
+    let out: str = s.clone()
+    if c == 89u8 { std.text.push(mut out, "%Y") } // 'Y'
+    else if c == 109u8 { std.text.push(mut out, "%m") } // 'm'
+    else if c == 100u8 { std.text.push(mut out, "%d") } // 'd'
+    else if c == 72u8 { std.text.push(mut out, "%H") } // 'H'
+    else if c == 77u8 { std.text.push(mut out, "%M") } // 'M'
+    else if c == 83u8 { std.text.push(mut out, "%S") } // 'S'
+    else if c < 128u8 { std.text.push_byte(mut out, c) }
+    else { std.text.push(mut out, std.text.from_scalar(c.to_u32())) }
+    out
+}
+
+/// Maps `YmdHMS` specifiers in a `put_time`-style format string to `%`-directives,
+/// leaving all other bytes verbatim. Mirrors the C++ regex replace `([YmdHMS])` → `%$&`.
+@inline
+priv fn map_specifiers(fmt: str) -> str {
+    let out: str = std.text.with_capacity(std.text.len(fmt))
+    let i: u64 = 0u64
+    while i < std.text.len(fmt) {
+        out = push_specifier(out, std.text.byte(fmt, i))
+        i = i + 1u64
+    }
+    out
+}
+
+/// Decimal string for a signed 64-bit value.
+@inline
+priv fn format_i64(n: i64) -> str {
+    let out: str = std.text.with_capacity(20u64)
+    let neg: bool = n < 0
+    let m: u64 = 0u64
+    if neg { m = (0i64 - n).to_u64() } else { m = n.to_u64() }
+    if neg { std.text.push(mut out, "-") }
+    std.text.push_u64(mut out, m)
+    out
+}
+
+/// Mirrors `FormatTime(char ch, ...)`: replaces every `{ch}` (e.g. `{Y}`, `{m}`) with the
+/// corresponding strftime conversion of `dt`.
+pub fn catchup.format_time_char(ch: str, dt: std.time.DateTime, url_format_string: str) -> str {
+    let needle: str = "{${ch}}"
+    let fmt: str = "%${ch}"
+    let time_string: str = std.time.format_civil(dt, fmt)
+    replace_all(url_format_string, needle, time_string)
+}
+
+/// Mirrors `FormatTime(const std::string& name, ..., hasVarPrefix)`: replaces the first
+/// `${name:<fmt>}` or `{name:<fmt>}` with `dt` rendered using `<fmt>` (only `YmdHMS` are
+/// translated to `%`-directives).
+pub fn catchup.format_time_named(name: str, dt: std.time.DateTime, url_format_string: str, has_var_prefix: bool) -> str {
+    let qualifier: str = ""
+    if has_var_prefix { qualifier = "$" }
+    qualifier = "${qualifier}{${name}:"
+    let pos: u64 = find_substr(url_format_string, qualifier)
+    if pos == std.text.len(url_format_string) { return url_format_string.clone() }
+    let found_start: u64 = pos + std.text.len(qualifier)
+    let end_pos: u64 = find_substr_from(url_format_string, "}", found_start)
+    if end_pos == std.text.len(url_format_string) { return url_format_string.clone() }
+    let fmt_raw: str = url_format_string[found_start..end_pos].clone()
+    let time_string: str = std.time.format_civil(dt, map_specifiers(fmt_raw))
+    return "${url_format_string[0..pos]}${time_string}${url_format_string[end_pos + 1u64..std.text.len(url_format_string)]}"
+}
+
+/// Mirrors `FormatUtc(const std::string& str, time_t tTime, ...)`: replaces the first
+/// occurrence of `needle` (e.g. `{utc}`, `${now}`) with the decimal epoch seconds.
+pub fn catchup.format_utc(needle: str, secs: i64, url_format_string: str) -> str {
+    replace_first(url_format_string, needle, format_i64(secs))
+}
+
+/// Mirrors `FormatUnits(const std::string& name, time_t tTime, ...)`: replaces the first
+/// `{name:<divider>}` with `tTime / divider` (0 when the divider is 0 or negative result).
+pub fn catchup.format_units(name: str, t_time: i64, url_format_string: str) -> str {
+    let marker: str = "{${name}:"
+    let pos: u64 = find_substr(url_format_string, marker)
+    if pos == std.text.len(url_format_string) { return url_format_string.clone() }
+    let after: u64 = pos + std.text.len(marker)
+    let close: u64 = find_substr_from(url_format_string, "}", after)
+    if close == std.text.len(url_format_string) || close == after { return url_format_string.clone() }
+    // the divider must be all digits, else no match (C++ uses \\{name:(\\d+)\\})
+    let divider: u64 = 0u64
+    let valid: bool = true
+    let k: u64 = after
+    while k < close {
+        let c: u8 = std.text.byte(url_format_string, k)
+        if c < 48u8 || c > 57u8 { valid = false; break }
+        divider = divider * 10u64 + (c - 48u8).to_u64()
+        k = k + 1u64
+    }
+    if !valid || divider == 0u64 { return url_format_string.clone() } // C++ skips when divider is 0
+    let units: i64 = t_time / divider.to_i64()
+    if units < 0 { units = 0 }
+    let divider_str: str = std.text.with_capacity(20u64)
+    std.text.push_u64(mut divider_str, divider)
+    replace_first(url_format_string, "{${name}:${divider_str}}", format_i64(units))
+}
+
+/// Applies the full catchup specifier substitution to `url_format_string`, mirroring
+/// `FormatDateTime`'s body. `start_secs`/`end_secs`/`now_secs` are epoch seconds;
+/// `dt_start`/`dt_end`/`dt_now` are their civil representations (UTC in Blood).
+///
+/// `${...}` specifiers are built from a `$` scalar because Blood treats `${...}` as
+/// interpolation in string literals.
+priv fn catchup.apply_specifiers(formatted: str, start_secs: i64, end_secs: i64, now_secs: i64, duration: i64, dt_start: std.time.DateTime, dt_end: std.time.DateTime, dt_now: std.time.DateTime) -> str {
+    let dollar: str = std.text.from_scalar(36u32)
+    let start_spec: str = "${dollar}{start}"
+    let end_spec: str = "${dollar}{end}"
+    let now_spec: str = "${dollar}{now}"
+    let timestamp_spec: str = "${dollar}{timestamp}"
+    let offset_spec: str = "${dollar}{offset}"
+    let out: str = formatted.clone()
+
+    // {Y} {m} {d} {H} {M} {S} from the start time
+    out = catchup.format_time_char("Y", dt_start, out)
+    out = catchup.format_time_char("m", dt_start, out)
+    out = catchup.format_time_char("d", dt_start, out)
+    out = catchup.format_time_char("H", dt_start, out)
+    out = catchup.format_time_char("M", dt_start, out)
+    out = catchup.format_time_char("S", dt_start, out)
+
+    // {utc} {utcend} {lutc} ${start} ${end} ${now} ${timestamp} {duration} {offset}
+    out = catchup.format_utc("{utc}", start_secs, out)
+    out = catchup.format_utc(start_spec, start_secs, out)
+    out = catchup.format_utc("{utcend}", end_secs, out)
+    out = catchup.format_utc(end_spec, end_secs, out)
+    out = catchup.format_utc("{lutc}", now_secs, out)
+    out = catchup.format_utc(now_spec, now_secs, out)
+    out = catchup.format_utc(timestamp_spec, now_secs, out)
+    out = catchup.format_utc("{duration}", duration, out)
+    let offset_secs: i64 = now_secs - start_secs
+    out = catchup.format_utc(offset_spec, offset_secs, out)
+
+    // {duration:N} {offset:N}
+    out = catchup.format_units("duration", duration, out)
+    out = catchup.format_units("offset", offset_secs, out)
+
+    // {name:<fmt>} / ${name:<fmt>}
+    out = catchup.format_time_named("utc", dt_start, out, false)
+    out = catchup.format_time_named("start", dt_start, out, true)
+    out = catchup.format_time_named("utcend", dt_end, out, false)
+    out = catchup.format_time_named("end", dt_end, out, true)
+    out = catchup.format_time_named("lutc", dt_now, out, false)
+    out = catchup.format_time_named("now", dt_now, out, true)
+    out = catchup.format_time_named("timestamp", dt_now, out, true)
+
+    out.clone()
+}
+
+/// Mirrors `FormatDateTime(time_t timeStart, time_t duration, const std::string&)`.
+/// "now" is taken from the system clock (`std.time.wall_ns`, needs `std.sys.Clock`).
+pub fn catchup.format_date_time(time_start: i64, duration: i64, url_format_string: str) -> str needs { std.sys.Clock } {
+    let time_end: i64 = time_start + duration
+    let time_now: i64 = std.time.wall_ns() / 1000000000i64
+    let dt_start: std.time.DateTime = std.time.utc(std.time.Timestamp { ns: time_start * 1000000000i64 })
+    let dt_end: std.time.DateTime = std.time.utc(std.time.Timestamp { ns: time_end * 1000000000i64 })
+    let dt_now: std.time.DateTime = std.time.utc(std.time.Timestamp { ns: time_now * 1000000000i64 })
+    catchup.apply_specifiers(url_format_string, time_start, time_end, time_now, duration, dt_start, dt_end, dt_now)
+}
+
+/// Mirrors `FormatDateTimeNowOnly(const std::string&, int timezoneShiftSecs, int timeStart, int duration)`.
+/// The start time is shifted by `timezone_shift_secs`; when the adjusted start is not
+/// positive only the "now"-related specifiers are substituted.
+pub fn catchup.format_date_time_now_only(url_format_string: str, timezone_shift_secs: i64, time_start: i64, duration: i64) -> str needs { std.sys.Clock } {
+    let time_start_adj: i64 = time_start - timezone_shift_secs
+    let time_now: i64 = std.time.wall_ns() / 1000000000i64 - timezone_shift_secs
+    let dt_now: std.time.DateTime = std.time.utc(std.time.Timestamp { ns: time_now * 1000000000i64 })
+
+    if time_start_adj > 0 {
+        let time_end_adj: i64 = time_start_adj + duration
+        let dt_start: std.time.DateTime = std.time.utc(std.time.Timestamp { ns: time_start_adj * 1000000000i64 })
+        let dt_end: std.time.DateTime = std.time.utc(std.time.Timestamp { ns: time_end_adj * 1000000000i64 })
+        catchup.apply_specifiers(url_format_string, time_start_adj, time_end_adj, time_now, duration, dt_start, dt_end, dt_now)
+    } else {
+        let dollar: str = std.text.from_scalar(36u32)
+        let lutc_spec: str = "${dollar}{lutc}"
+        let now_spec: str = "${dollar}{now}"
+        let timestamp_spec: str = "${dollar}{timestamp}"
+        // no start/end/duration specifiers are meaningful; only now-related ones apply
+        let out: str = url_format_string
+        let out2: str = catchup.format_utc(lutc_spec, time_now, out)
+        let out3: str = catchup.format_utc(now_spec, time_now, out2)
+        let out4: str = catchup.format_utc(timestamp_spec, time_now, out3)
+        let out5: str = catchup.format_time_named("lutc", dt_now, out4, false)
+        let out6: str = catchup.format_time_named("now", dt_now, out5, true)
+        catchup.format_time_named("timestamp", dt_now, out6, true)
+    }
+}

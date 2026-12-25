@@ -1,0 +1,30 @@
+/// Tests for the pvr_iptvsimple EpgEntry date helpers port, mirroring the
+/// anonymous namespace functions in `src/iptvsimple/data/EpgEntry.cpp`.
+namespace pvr_iptvsimple
+
+test "make_time formula" {
+    assert epg_entry.make_time(1970, 1, 1) == 719620
+    assert epg_entry.make_time(2024, 12, 25) == 739704
+}
+
+test "get_utc_time epoch seconds" {
+    assert epg_entry.get_utc_time(1970, 1, 1, 0, 0, 0) == 0
+    assert epg_entry.get_utc_time(2024, 12, 25, 10, 30, 45) == 1735122645
+}
+
+test "parse_datetime basic" {
+    assert epg_entry.parse_datetime("20241225103045 +0000") == 1735122645
+}
+
+test "parse_datetime with negative offset" {
+    // 10:30 at -0500 == 15:30 UTC
+    assert epg_entry.parse_datetime("20241225103045 -0500") == 1735140645
+}
+
+test "parse_datetime defaults" {
+    assert epg_entry.parse_datetime("20241225") == epg_entry.get_utc_time(2024, 12, 25, 0, 0, 0)
+}
+
+test "parse_as_w3c" {
+    assert epg_entry.parse_as_w3c("20241225") == "2024-12-25"
+}

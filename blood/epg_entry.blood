@@ -1,0 +1,103 @@
+/// Blood port of the date helpers in `src/iptvsimple/data/EpgEntry.cpp`
+/// (anonymous namespace: `MakeTime`, `GetUTCTime`, `ParseDateTime`, plus
+/// `ParseAsW3CDateString` date reformatting).
+///
+/// Ported functions (pure integer math, no libc/timezone):
+///
+/// - `epg_entry.make_time`  — days-since-epoch base formula (Grieu adaptation)
+/// - `epg_entry.get_utc_time` — civil date + time → epoch seconds (UTC)
+/// - `epg_entry.parse_datetime` — "YYYYMMDDHHMMSS ±HHMM" → epoch seconds
+/// - `epg_entry.parse_as_w3c` — "YYYYMMDD" → "YYYY-MM-DD"
+///
+/// Blood mappings:
+/// - C++ `sscanf("%04d%02d%02d%02d%02d%02d %c%02d%02d")` → fixed-position
+///   digit reads with C++ defaults (year 2000, mon 1, mday 1, offset +0000)
+namespace pvr_iptvsimple
+
+/// Reads `n` consecutive ASCII digits starting at byte offset `from` as a u64.
+@inline
+priv fn digits_at(s: str, from: u64, n: u64) -> u64 {
+    let v: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        v = v * 10u64 + (std.text.byte(s, from + i) - 48u8).to_u64()
+        i = i + 1u64
+    }
+    v
+}
+
+/// Reads an i64 field at byte offset `from` of width `w`, defaulting to `def`.
+@inline
+priv fn digit_field(s: str, from: u64, w: u64, def: i64) -> i64 {
+    if std.text.len(s) >= from + w {
+        return digits_at(s, from, w).to_i64()
+    }
+    def
+}
+
+/// Conversion from UTC date to second, signed 64-bit adjustable epoch version
+/// (F. Grieu 2015-07-21 adaptation of the Stack Overflow algorithm).
+pub fn epg_entry.make_time(year: i64, month: i64, day: i64) -> i64 {
+    year * 365 + year / 4 - (year / 100) * 3 / 4 + (month + 2) * 153 / 5 + day
+}
+
+/// Converts a civil (UTC) date and time to epoch seconds.
+pub fn epg_entry.get_utc_time(year: i64, mon: i64, mday: i64, hour: i64, min: i64, sec: i64) -> i64 {
+    let m: i64 = mon - 1
+    let y: i64 = year + 100
+    if m < 2 {
+        m = m + 12
+        y = y - 1
+    }
+    (((epg_entry.make_time(y, m, mday) - epg_entry.make_time(2069, 12, 1)) * 24 + hour) * 60 + min) * 60 + sec
+}
+
+/// Parses "YYYYMMDDHHMMSS ±HHMM" (sscanf "%04d%02d%02d%02d%02d%02d %c%02d%02d").
+/// Defaults on malformed input: year 2000, mon 1, mday 1, time 0, offset +0000.
+pub fn epg_entry.parse_datetime(str_date: str) -> i64 {
+    // date/time fields at fixed offsets: YYYY MM DD HH MM SS
+    let year: i64 = digit_field(str_date, 0u64, 4u64, 2000)
+    let mon: i64 = digit_field(str_date, 4u64, 2u64, 1)
+    let mday: i64 = digit_field(str_date, 6u64, 2u64, 1)
+    let hour: i64 = digit_field(str_date, 8u64, 2u64, 0)
+    let min: i64 = digit_field(str_date, 10u64, 2u64, 0)
+    let sec: i64 = digit_field(str_date, 12u64, 2u64, 0)
+    // offset: skip spaces, read sign, then HHMM
+    let n: u64 = std.text.len(str_date)
+    let pos: u64 = 14u64
+    while pos < n && std.text.byte(str_date, pos) == 32u8 {
+        pos = pos + 1u64
+    }
+    let sign: u8 = 43u8 // '+'
+    let off_hours: i64 = 0
+    let off_minutes: i64 = 0
+    if pos < n {
+        let s: u8 = std.text.byte(str_date, pos)
+        if s == 45u8 {
+            sign = s
+        }
+        pos = pos + 1u64
+        if n >= pos + 4u64 {
+            let oh: u64 = digits_at(str_date, pos, 2)
+            let om: u64 = digits_at(str_date, pos + 2u64, 2)
+            off_hours = oh.to_i64()
+            off_minutes = om.to_i64()
+        }
+    }
+    let offset_of_date: i64 = (off_hours * 60 + off_minutes) * 60
+    let offset_secs: i64 = offset_of_date
+    if sign == 45u8 { offset_secs = -offset_of_date }
+    return epg_entry.get_utc_time(year, mon, mday, hour, min, sec) - offset_secs
+}
+
+/// Reformats "YYYYMMDD" as "YYYY-MM-DD" (sscanf "%04d%02d%02d" then
+/// StringUtils::Format("%04d-%02d-%02d", ...)).
+pub fn epg_entry.parse_as_w3c(str_date: str) -> str {
+    if std.text.len(str_date) < 8u64 {
+        return str_date.clone()
+    }
+    let year: i64 = digit_field(str_date, 0u64, 4u64, 2000)
+    let mon: i64 = digit_field(str_date, 4u64, 2u64, 1)
+    let mday: i64 = digit_field(str_date, 6u64, 2u64, 1)
+    return "${year}-${mon}-${mday}"
+}

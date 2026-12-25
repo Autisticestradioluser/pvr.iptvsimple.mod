@@ -1,0 +1,48 @@
+/// Tests for `web_utils.convert_string_to_headers`, mirroring
+/// `WebUtils::ConvertStringToHeaders`.
+namespace pvr_iptvsimple
+
+priv fn header_get(m: std.Map<str, str>, key: str) -> str {
+    match std.Map.lookup_str(m, key) {
+        Option.Some(v) => v,
+        Option.None => "",
+    }
+}
+
+test "convert_string_to_headers empty input" {
+    let m: std.Map<str, str> = web_utils.convert_string_to_headers("")
+    assert std.Map.len(m) == 0u64
+}
+
+test "convert_string_to_headers single pair" {
+    let m: std.Map<str, str> = web_utils.convert_string_to_headers("Content-Type:application/json")
+    assert std.Map.len(m) == 1u64
+    assert header_get(m, "Content-Type") == "application/json"
+}
+
+test "convert_string_to_headers multiple pairs" {
+    let m: std.Map<str, str> = web_utils.convert_string_to_headers("a:1&b:2&c:3")
+    assert std.Map.len(m) == 3u64
+    assert header_get(m, "a") == "1"
+    assert header_get(m, "b") == "2"
+    assert header_get(m, "c") == "3"
+}
+
+test "convert_string_to_headers entry without colon is skipped" {
+    let m: std.Map<str, str> = web_utils.convert_string_to_headers("nocolon&a:1")
+    assert std.Map.len(m) == 1u64
+    assert header_get(m, "a") == "1"
+}
+
+test "convert_string_to_headers empty key" {
+    let m: std.Map<str, str> = web_utils.convert_string_to_headers(":value&a:1")
+    assert std.Map.len(m) == 2u64
+    assert header_get(m, "") == "value"
+    assert header_get(m, "a") == "1"
+}
+
+test "convert_string_to_headers empty value" {
+    let m: std.Map<str, str> = web_utils.convert_string_to_headers("a:")
+    assert std.Map.len(m) == 1u64
+    assert header_get(m, "a") == ""
+}

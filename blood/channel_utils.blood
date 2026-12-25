@@ -1,0 +1,79 @@
+/// Blood port of catchup helpers from `src/iptvsimple/data/Channel.cpp`
+/// (anonymous-namespace predicates used by `Channel::ConfigureCatchupMode`).
+///
+/// Ported functions (zero Kodi/framework dependencies — pure string logic):
+///
+/// - `channel_utils.is_valid_timeshifting_catchup_source` — whether a catchup
+///   format string supports timeshifting, given the catchup mode
+/// - `channel_utils.find_catchup_source_granularity_seconds` — 1s or 60s
+///   granularity based on which time specifiers the format string carries
+namespace pvr_iptvsimple
+
+/// Mirrors `iptvsimple::CatchupMode` (same numeric values as addon settings).
+@derive(std.Eq, Copy)
+pub enum CatchupMode {
+    DISABLED,
+    DEFAULT,
+    APPEND,
+    SHIFT,
+    FLUSSONIC,
+    XTREAM_CODES,
+    TIMESHIFT,
+    VOD,
+}
+
+/// Counts catchup specifiers `{...}` where the braces contain no other braces.
+/// Mirrors the C++ regex `\{[^{]+\}`.
+@inline
+priv fn count_specifiers(format_string: str) -> u64 {
+    let n: u64 = std.text.len(format_string)
+    let count: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        if std.text.byte(format_string, i) == 123u8 { // '{'
+            // Scan forward for the closing '}'; any nested '{' invalidates it.
+            let k: u64 = i + 1u64
+            let ok: bool = false
+            while k < n {
+                let b: u8 = std.text.byte(format_string, k)
+                if b == 123u8 { break } // nested '{' → not a valid specifier
+                if b == 125u8 { ok = true; break }
+                k = k + 1u64
+            }
+            if ok { count = count + 1u64 }
+            i = k + 1u64
+        } else {
+            i = i + 1u64
+        }
+    }
+    count
+}
+
+/// Whether a catchup source format string supports timeshifting for `catchup_mode`.
+/// Mirrors `IsValidTimeshiftingCatchupSource` (Channel.cpp, anonymous namespace).
+pub fn channel_utils.is_valid_timeshifting_catchup_source(format_string: str, catchup_mode: CatchupMode) -> bool {
+    let num_specifiers: u64 = count_specifiers(format_string)
+    if num_specifiers > 0u64 {
+        // If we only have a catchup-id specifier and nothing else then we can't timeshift.
+        let only_catchup_id: bool = contains(format_string, "{catchup-id}") && num_specifiers == 1u64
+        if only_catchup_id || catchup_mode == CatchupMode.VOD { return false }
+        return true
+    }
+    false
+}
+
+/// Returns 1 when the format string carries one-second-granularity specifiers,
+/// otherwise 60. Mirrors `FindCatchupSourceGranularitySeconds` (Channel.cpp).
+pub fn channel_utils.find_catchup_source_granularity_seconds(format_string: str) -> u64 {
+    // `${start}` is a literal dollar-start in C++ format strings; Blood treats
+    // `${...}` as interpolation, so build those specifiers from '$' scalar.
+    let dollar: str = std.text.from_scalar(36u32)
+    let start_spec: str = "${dollar}{start}"
+    let start_spec_fmt: str = "${dollar}{start:format}"
+    if contains(format_string, "{utc}") || contains(format_string, "{utc:") ||
+        contains(format_string, start_spec) || contains(format_string, start_spec_fmt) ||
+        contains(format_string, "{S}") || contains(format_string, "{offset:1}") {
+        return 1u64
+    }
+    60u64
+}

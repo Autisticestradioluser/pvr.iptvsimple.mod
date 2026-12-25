@@ -1,0 +1,31 @@
+/// Blood port of `WebUtils::ConvertStringToHeaders` from
+/// `src/iptvsimple/utilities/WebUtils.cpp` — splits "&"-joined `key:value`
+/// pairs into a header map. Pure string logic, zero Kodi/framework dependencies.
+namespace pvr_iptvsimple
+
+/// Parses `input` as "&"-separated `key:value` pairs into a map, mirroring
+/// `WebUtils::ConvertStringToHeaders`. Entries without a ':' are skipped.
+pub fn web_utils.convert_string_to_headers(input: str) -> std.Map<str, str> {
+    let result: std.Map<str, str> = std.Map.new<str, str>()
+    let n: u64 = std.text.len(input)
+    let i: u64 = 0u64
+    while i < n {
+        let rest: str = input[i..std.text.len(input)].clone()
+        let sep_rel: u64 = find_substr(rest, "&")
+        let item: str = ""
+        if sep_rel == std.text.len(rest) {
+            item = input[i..std.text.len(input)].clone()
+            i = n
+        } else {
+            item = input[i..i + sep_rel].clone()
+            i = i + sep_rel + 1u64
+        }
+        let colon: u64 = find_substr(item, ":")
+        if colon < std.text.len(item) {
+            let key: str = item[0..colon].clone()
+            let value: str = item[colon + 1u64..std.text.len(item)].clone()
+            result.insert(move key, move value)
+        }
+    }
+    result
+}

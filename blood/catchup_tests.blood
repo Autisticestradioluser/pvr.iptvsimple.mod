@@ -1,0 +1,141 @@
+/// Tests for the pvr_iptvsimple catchup formatting port, mirroring the anonymous
+/// namespace helpers in `src/iptvsimple/CatchupController.cpp`.
+///
+/// Tests that need the system clock (`std.time.wall_ns`) run inside
+/// `provide { std.sys.Clock.Live } { ... }`.
+namespace pvr_iptvsimple
+
+test "format_time_char substitutes all single specifiers" {
+    let dt: std.time.DateTime = std.time.DateTime {
+        date: std.time.Date { year: 2024i32, month: 12u8, day: 22u8 },
+        time: std.time.TimeOfDay { hour: std.time.Hour(10), minute: std.time.Minute(30), second: std.time.Second(45), nano: std.time.Nano(0) },
+    }
+    assert catchup.format_time_char("Y", dt, "{Y}") == "2024"
+    assert catchup.format_time_char("m", dt, "{m}") == "12"
+    assert catchup.format_time_char("d", dt, "{d}") == "22"
+    assert catchup.format_time_char("H", dt, "{H}") == "10"
+    assert catchup.format_time_char("M", dt, "{M}") == "30"
+    assert catchup.format_time_char("S", dt, "{S}") == "45"
+    assert catchup.format_time_char("Y", dt, "a{Y}b{Y}c") == "a2024b2024c"
+}
+
+test "format_time_char unknown specifier passes through as %-directive" {
+    // Blood `format_civil` has no `%X`, so an unknown specifier renders as the
+    // raw `%X` directive (C++ would use the locale time representation).
+    let dt: std.time.DateTime = std.time.DateTime {
+        date: std.time.Date { year: 2024i32, month: 1u8, day: 1u8 },
+        time: std.time.TimeOfDay { hour: std.time.Hour(0), minute: std.time.Minute(0), second: std.time.Second(0), nano: std.time.Nano(0) },
+    }
+    assert catchup.format_time_char("X", dt, "{X}") == "%X"
+}
+
+test "format_time_named with dollar prefix" {
+    // `${...}` is interpolation in Blood, so build literal `${start:...}` strings via '$'
+    let dollar: str = std.text.from_scalar(36u32)
+    // unprefixed letters are rendered (C++ regex_replace adds `%` before strftime)
+    let start_spec: str = "${dollar}{start:H:M}"
+    let start_date_spec: str = "${dollar}{start:Y-m-d}"
+    let dt: std.time.DateTime = std.time.DateTime {
+        date: std.time.Date { year: 2024i32, month: 12u8, day: 22u8 },
+        time: std.time.TimeOfDay { hour: std.time.Hour(10), minute: std.time.Minute(30), second: std.time.Second(45), nano: std.time.Nano(0) },
+    }
+    assert catchup.format_time_named("start", dt, start_spec, true) == "10:30"
+    assert catchup.format_time_named("start", dt, start_date_spec, true) == "2024-12-22"
+    // a `%`-prefixed specifier passes through literally, same as C++ (`%%H` → `%H`)
+    let start_pct: str = "${dollar}{start:%H:%M}"
+    assert catchup.format_time_named("start", dt, start_pct, true) == "%H:%M"
+}
+
+test "format_time_named without dollar prefix" {
+    let dt: std.time.DateTime = std.time.DateTime {
+        date: std.time.Date { year: 2024i32, month: 1u8, day: 5u8 },
+        time: std.time.TimeOfDay { hour: std.time.Hour(8), minute: std.time.Minute(9), second: std.time.Second(7), nano: std.time.Nano(0) },
+    }
+    // C++ adds `%` before each letter via regex_replace; Blood's port takes the
+    // letter-only form directly (see port note in catchup.blood).
+    assert catchup.format_time_named("utc", dt, "{utc:H:M:S}", false) == "08:09:07"
+    assert catchup.format_time_named("bogus", dt, "{bogus:%H}", false) == "%H"
+}
+
+test "format_utc replaces epoch seconds" {
+    let dollar: str = std.text.from_scalar(36u32)
+    let start_spec: str = "${dollar}{start}"
+    assert catchup.format_utc("{utc}", 1735000000, "pre{utc}post") == "pre1735000000post"
+    assert catchup.format_utc(start_spec, 0, start_spec) == "0"
+    assert catchup.format_utc("{utc}", 1735000000, "no specifier") == "no specifier"
+}
+
+test "format_units divides by the divider" {
+    assert catchup.format_units("duration", 3661, "{duration:60}") == "61"
+    assert catchup.format_units("duration", 3661, "{duration:1}") == "3661"
+    assert catchup.format_units("duration", 3661, "{duration:0}") == "{duration:0}"
+    assert catchup.format_units("offset", -5, "{offset:60}") == "0"
+    assert catchup.format_units("duration", 3661, "x{duration:60}y") == "x61y"
+    assert catchup.format_units("duration", 3661, "{duratio:60}") == "{duratio:60}"
+}
+
+test "format_date_time fixed specifiers" {
+    provide { std.sys.Clock.Live } {
+        let dollar: str = std.text.from_scalar(36u32)
+        let start_spec: str = "${dollar}{start}"
+        // 1735000000 seconds = a fixed point in time; {utc} must be exact
+        assert catchup.format_date_time(1735000000, 3600, "{utc}") == "1735000000"
+        assert catchup.format_date_time(1735000000, 3600, "{duration}") == "3600"
+        assert catchup.format_date_time(1735000000, 3600, "{utcend}") == "1735003600"
+        assert catchup.format_date_time(1735000000, 3600, start_spec) == "1735000000"
+    }
+}
+
+test "format_date_time duration units" {
+    provide { std.sys.Clock.Live } {
+        let dollar: str = std.text.from_scalar(36u32)
+        let offset_spec: str = "${dollar}{offset}"
+        assert catchup.format_date_time(1735000000, 3661, "{duration:60}") == "61"
+        // {offset} is now-relative; just check the substitution happened
+        let offset: str = catchup.format_date_time(1735000000, 3600, offset_spec)
+        assert offset != offset_spec
+    }
+}
+
+test "format_date_time now specifiers are digits" {
+    provide { std.sys.Clock.Live } {
+        let dollar: str = std.text.from_scalar(36u32)
+        let now_spec: str = "${dollar}{now}"
+        let ts_spec: str = "${dollar}{timestamp}"
+        let lutc: str = catchup.format_date_time(1735000000, 3600, "{lutc}")
+        let now: str = catchup.format_date_time(1735000000, 3600, now_spec)
+        let ts: str = catchup.format_date_time(1735000000, 3600, ts_spec)
+        assert lutc == now && now == ts
+        let i: u64 = 0u64
+        while i < std.text.len(lutc) {
+            let c: u8 = std.text.byte(lutc, i)
+            assert c >= 48u8 && c <= 57u8
+            i = i + 1u64
+        }
+    }
+}
+
+test "format_date_time combines specifiers" {
+    provide { std.sys.Clock.Live } {
+        assert catchup.format_date_time(1735000000, 3600, "{utc}|{duration}|{utcend}") == "1735000000|3600|1735003600"
+    }
+}
+
+test "format_date_time_now_only skips start specifiers when adjusted start is not positive" {
+    provide { std.sys.Clock.Live } {
+        // time_start = 0, timezone_shift = 0 → adjusted start 0 → only now-related apply
+        let dollar: str = std.text.from_scalar(36u32)
+        let now_spec: str = "${dollar}{now}"
+        let out: str = catchup.format_date_time_now_only("start={start} now=${now_spec}", 0, 0, 3600)
+        assert find_substr(out, "{start}") < std.text.len(out)
+        assert find_substr(out, "now=") < std.text.len(out)
+    }
+}
+
+test "format_date_time_now_only applies start specifiers when adjusted start is positive" {
+    provide { std.sys.Clock.Live } {
+        // `{start}` without `$` is not substituted (only `${start}` is)
+        let out: str = catchup.format_date_time_now_only("{utc}|{start}|{duration}", 0, 1735000000, 3600)
+        assert out == "1735000000|{start}|3600"
+    }
+}

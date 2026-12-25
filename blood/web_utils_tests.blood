@@ -1,0 +1,82 @@
+/// Tests for the pvr_iptvsimple_web_utils Blood port, mirroring the C++ WebUtils behavior.
+///
+/// C++ reference (src/iptvsimple/utilities/WebUtils.cpp):
+///   - UrlEncode keeps alnum + `-_.~`, escapes everything else as uppercase `%XX`
+///   - UrlDecode decodes `%XX` and maps `+` → space
+///   - IsEncoded returns UrlDecode(value) != value
+namespace pvr_iptvsimple_web_utils
+
+test "url_encode keeps unreserved chars verbatim" {
+    assert web_utils.url_encode("hello") == "hello"
+    assert web_utils.url_encode("abc-_.~") == "abc-_.~"
+    assert web_utils.url_encode("ABC123") == "ABC123"
+}
+
+test "url_encode percent-escapes reserved and special chars" {
+    assert web_utils.url_encode("a b") == "a%20b"
+    assert web_utils.url_encode("user:pass") == "user%3Apass"
+    assert web_utils.url_encode("a/b") == "a%2Fb"
+    assert web_utils.url_encode("a@b") == "a%40b"
+}
+
+test "url_encode escapes non-ASCII bytes" {
+    // \u{e9} is UTF-8 encoded as 0xC3 0xA9
+    assert web_utils.url_encode("caf\u{e9}") == "caf%C3%A9"
+}
+
+test "url_encode empty string" {
+    assert web_utils.url_encode("") == ""
+}
+
+test "url_decode decodes percent escapes" {
+    assert web_utils.url_decode("hello%20world")? == "hello world"
+    assert web_utils.url_decode("user%3Apass")? == "user:pass"
+    assert web_utils.url_decode("%C3%A9")? == "\u{e9}"
+}
+
+test "url_decode plus as space (form style)" {
+    assert web_utils.url_decode("a+b")? == "a b"
+}
+
+test "url_decode no escapes is identity" {
+    assert web_utils.url_decode("plain")? == "plain"
+    assert web_utils.url_decode("")? == ""
+}
+
+test "url_decode fails on malformed escape" {
+    try {
+        let _ = web_utils.url_decode("%XX")?
+        assert false  // unreachable: %XX is not valid hex
+    } catch { std.Malformed { .. } => {} }
+}
+
+test "url_decode fails on truncated escape" {
+    try {
+        let _ = web_utils.url_decode("%2")?
+        assert false  // unreachable
+    } catch { std.Malformed { .. } => {} }
+}
+
+test "is_encoded true when encoding changes string" {
+    assert web_utils.is_encoded("a%20b") == true
+    assert web_utils.is_encoded("user%3Apass") == true
+    assert web_utils.is_encoded("%C3%A9") == true
+    // Encoding any string that needs escaping yields an encoded result
+    assert web_utils.is_encoded(web_utils.url_encode("a b")) == true
+    assert web_utils.is_encoded(web_utils.url_encode("user:pass")) == true
+}
+
+test "is_encoded false when nothing to encode" {
+    assert web_utils.is_encoded("hello") == false
+    assert web_utils.is_encoded("abc-_.~") == false
+    assert web_utils.is_encoded("") == false
+    assert web_utils.is_encoded("a b") == false  // space is literal, not encoded
+    assert web_utils.is_encoded("user:pass") == false  // colon is literal, not encoded
+}
+
+test "is_encoded false on malformed escape" {
+    // C++ lenient decoder never fails; Blood strict decoder does. Malformed input is
+    // treated as "not encoded" rather than propagating the error.
+    assert web_utils.is_encoded("%XX") == false
+    assert web_utils.is_encoded("%2") == false
+}
