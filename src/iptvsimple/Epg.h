@@ -16,6 +16,7 @@
 
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include <kodi/addon-instance/PVR.h>
@@ -66,17 +67,19 @@ namespace iptvsimple
     bool LoadGenres();
 
     void MergeEpgDataIntoMedia();
+    void BuildChannelEpgIndexes();
+    void PruneUnusedChannelEpgs();
 
     data::ChannelEpg* FindEpgForChannel(const std::string& id) const;
     data::ChannelEpg* FindEpgForChannel(const data::Channel& channel) const;
-    data::ChannelEpg* FindEpgForMediaEntry(const data::MediaEntry& mediaEntry) const;
+    data::ChannelEpg* FindEpgForMediaEntry(size_t mediaIndex) const;
     void ApplyChannelsLogosFromEPG();
 
     std::string m_xmltvLocation;
     int m_epgTimeShift;
     bool m_tsOverride;
-    int m_lastStart;
-    int m_lastEnd;
+    time_t m_lastStart;
+    time_t m_lastEnd;
     int m_epgMaxPastDays;
     int m_epgMaxFutureDays;
     long m_epgMaxPastDaysSeconds;
@@ -85,6 +88,14 @@ namespace iptvsimple
     iptvsimple::Channels& m_channels;
     iptvsimple::Media& m_media;
     std::vector<data::ChannelEpg> m_channelEpgs;
+
+    // Lookup indexes for the channel EPGs, replacing the scans over every channel EPG that
+    // ran once per media entry. The keys are lowercased where the scan compared case-
+    // insensitively, and the first channel EPG with a key wins, as the scan returned the
+    // first match. Rebuilt whenever the channel EPGs are loaded.
+    std::unordered_map<std::string, size_t> m_epgByTvgIdIndex;
+    std::unordered_map<std::string, size_t> m_epgByDisplayNameIndex;
+    std::unordered_map<std::string, size_t> m_epgByM3UNameIndex;
     std::vector<iptvsimple::data::EpgGenre> m_genreMappings;
 
     kodi::addon::CInstancePVRClient* m_client;

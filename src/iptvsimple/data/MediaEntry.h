@@ -12,6 +12,7 @@
 #include "Channel.h"
 #include "EpgEntry.h"
 
+#include <memory>
 #include <regex>
 #include <string>
 
@@ -69,11 +70,14 @@ namespace iptvsimple
       void SetSizeInBytes(int64_t value) { m_sizeInBytes = value; }
 
       const std::string& GetFolderTitle() const { return m_folderTitle; }
-      void SetFolderTitle(const std::string& value);
+      void SetFolderTitle(const std::string& value) { m_folderTitle = value; }
 
       const std::string& GetM3UName() const { return m_m3uName; }
+      void SetM3UName(const std::string& value) { m_m3uName = value; }
       const std::string& GetTvgId() const { return m_tvgId; }
+      void SetTvgId(const std::string& value) { m_tvgId = value; }
       const std::string& GetTvgName() const { return m_tvgName; }
+      void SetTvgName(const std::string& value) { m_tvgName = value; }
       int GetTvgShift() const { return m_tvgShift; }
       void SetTvgShift(int value) { m_tvgShift = value; }
 
@@ -89,9 +93,7 @@ namespace iptvsimple
 
       void Reset();
 
-      void UpdateFrom(iptvsimple::data::Channel channel);
-      void UpdateFrom(iptvsimple::data::EpgEntry epgEntry, const std::vector<EpgGenre>& genres);
-      void UpdateTo(kodi::addon::PVRRecording& left, bool isInVirtualMediaEntryFolder, bool haveMediaTypes);
+      void UpdateFrom(const iptvsimple::data::Channel& channel);
 
       std::string GetMatchTextFromString(const std::string& text, const std::regex& pattern)
       {
@@ -110,13 +112,17 @@ namespace iptvsimple
         return matchText;
       };
 
-    private:
-      bool SetEpgGenre(std::vector<EpgGenre> genreMappings);
+      static std::string ExtractFolderTitle(const std::string& title);
+      static std::string FixPath(const std::string& path);
+      static std::string GetSeasonPrefix(int seasonNumber);
+      static std::string CreateTitle(const std::string& title, int seasonNumber, int episodeNumber, std::shared_ptr<InstanceSettings> settings);
+      static bool LastPathSegmentEquals(const std::string& directory, const std::string& title);
 
+    private:
       std::string m_mediaEntryId;
       bool m_radio = false;
       time_t m_startTime = 0;
-      int m_duration;
+      int m_duration = 0;
       int m_playCount = 0;
       int m_lastPlayedPosition = 0;
       time_t m_nextSyncTime = 0;

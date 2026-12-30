@@ -12,8 +12,11 @@
 #include "utilities/XMLUtils.h"
 
 #include <chrono>
+#include <limits>
 #include <regex>
+#include <string_view>
 #include <thread>
+#include <unordered_map>
 
 #include <kodi/tools/StringUtils.h>
 #include <pugixml.hpp>
@@ -23,6 +26,18 @@ using namespace iptvsimple;
 using namespace iptvsimple::data;
 using namespace iptvsimple::utilities;
 using namespace pugi;
+
+namespace
+{
+// The SDK's StringUtils::ToLower lowers in place and returns nothing; the indexes here need
+// the lowered copy.
+std::string ToLowerCopy(std::string_view text)
+{
+  std::string lowered(text);
+  StringUtils::ToLower(lowered);
+  return lowered;
+}
+} // namespace
 
 Epg::Epg(kodi::addon::CInstancePVRClient* client, Channels& channels, Media& media, std::shared_ptr<InstanceSettings>& settings)
   : m_lastStart(0), m_lastEnd(0), m_channels(channels), m_media(media), m_client(client), m_settings(settings)
@@ -52,7 +67,18 @@ bool Epg::Init(int epgMaxPastDays, int epgMaxFutureDays)
     // or not kodi considers it necessary when either 1) we need the EPG logos or 2) for
     // catchup we need a local store of the EPG data
     time_t now = std::time(nullptr);
-    LoadEPG(now - m_epgMaxPastDaysSeconds, now + m_epgMaxFutureDaysSeconds);
+    const time_t epgWindowStart = now - m_epgMaxPastDaysSeconds;
+    const time_t epgWindowEnd = now + m_epgMaxFutureDaysSeconds;
+    // Load slightly beyond the window so Kodi's first EPG request, which computes its
+    // window from its own "now" a moment later, is already covered and does not parse
+    // the whole XMLTV a second time.
+    constexpr time_t loadWindowMargin = 60 * 60;
+    const time_t loadWindowEnd = epgWindowEnd + loadWindowMargin;
+    if (LoadEPG(epgWindowStart, loadWindowEnd))
+    {
+      m_lastStart = epgWindowStart;
+      m_lastEnd = loadWindowEnd;
+    }
     MergeEpgDataIntoMedia();
   }
 
@@ -62,6 +88,9 @@ bool Epg::Init(int epgMaxPastDays, int epgMaxFutureDays)
 void Epg::Clear()
 {
   m_channelEpgs.clear();
+  m_epgByTvgIdIndex.clear();
+  m_epgByDisplayNameIndex.clear();
+  m_epgByM3UNameIndex.clear();
   m_genreMappings.clear();
 }
 
@@ -275,16 +304,26 @@ bool Epg::LoadChannelEpgs(const xml_node& rootElement)
     return false;
 
   m_channelEpgs.clear();
+  // The indexes must not outlive the entries they point into, also when the load fails below.
+  m_epgByTvgIdIndex.clear();
+  m_epgByDisplayNameIndex.clear();
+  m_epgByM3UNameIndex.clear();
 
+  const bool ignoreCaseForEpgChannelIds = m_settings->IgnoreCaseForEpgChannelIds();
+  std::unordered_map<std::string, size_t> channelEpgIndexById;
   for (const auto& channelNode : rootElement.children("channel"))
   {
     ChannelEpg channelEpg;
 
     if (channelEpg.UpdateFrom(channelNode, m_channels, m_media))
     {
-      ChannelEpg* existingChannelEpg = FindEpgForChannel(channelEpg.GetId());
-      if (existingChannelEpg)
+      const std::string idKey = ignoreCaseForEpgChannelIds
+                                    ? ToLowerCopy(channelEpg.GetId())
+                                    : channelEpg.GetId();
+      const auto existingIndex = channelEpgIndexById.find(idKey);
+      if (existingIndex != channelEpgIndexById.end())
       {
+        ChannelEpg* existingChannelEpg = &m_channelEpgs[existingIndex->second];
         if (existingChannelEpg->CombineNamesAndIconPathFrom(channelEpg))
           Logger::Log(LEVEL_DEBUG, "%s - Combined channel EPG with id '%s' now has display names: '%s'", __FUNCTION__, channelEpg.GetId().c_str(), channelEpg.GetJoinedDisplayNames().c_str());
 
@@ -293,6 +332,7 @@ bool Epg::LoadChannelEpgs(const xml_node& rootElement)
 
       Logger::Log(LEVEL_DEBUG, "%s - Loaded channel EPG with id '%s' with display names: '%s'", __FUNCTION__, channelEpg.GetId().c_str(), channelEpg.GetJoinedDisplayNames().c_str());
 
+      channelEpgIndexById.emplace(idKey, m_channelEpgs.size());
       m_channelEpgs.emplace_back(channelEpg);
     }
   }
@@ -306,6 +346,8 @@ bool Epg::LoadChannelEpgs(const xml_node& rootElement)
   {
     Logger::Log(LEVEL_INFO, "%s - Loaded '%d' EPG channels.", __FUNCTION__, m_channelEpgs.size());
   }
+
+  BuildChannelEpgIndexes();
 
   return true;
 }
@@ -327,12 +369,13 @@ void Epg::LoadEpgEntries(const xml_node& rootElement, int epgWindowStart, int ep
         maxShiftTime = channel.GetTvgShift() + m_epgTimeShift;
     }
 
-    for (const auto& mediaEntry : m_media.GetMediaEntryList())
+    for (size_t i = 0; i < static_cast<size_t>(m_media.GetNumMedia()); ++i)
     {
-      if (mediaEntry.GetTvgShift() + m_epgTimeShift < minShiftTime)
-        minShiftTime = mediaEntry.GetTvgShift() + m_epgTimeShift;
-      if (mediaEntry.GetTvgShift() + m_epgTimeShift > maxShiftTime)
-        maxShiftTime = mediaEntry.GetTvgShift() + m_epgTimeShift;
+      const int shifted = m_media.GetTvgShift(i) + m_epgTimeShift;
+      if (shifted < minShiftTime)
+        minShiftTime = shifted;
+      if (shifted > maxShiftTime)
+        maxShiftTime = shifted;
     }
   }
 
@@ -376,6 +419,9 @@ void Epg::ReloadEPG()
 
   if (LoadEPG(m_lastStart, m_lastEnd))
   {
+    // The reload loaded the whole EPG without a window restriction.
+    m_lastStart = std::numeric_limits<time_t>::min();
+    m_lastEnd = std::numeric_limits<time_t>::max();
     MergeEpgDataIntoMedia();
 
     for (const auto& myChannel : m_channels.GetChannelsList())
@@ -392,7 +438,7 @@ PVR_ERROR Epg::GetEPGForChannel(int channelUid, time_t epgWindowStart, time_t ep
     if (myChannel.GetUniqueId() != channelUid)
       continue;
 
-    if (epgWindowStart > m_lastStart || epgWindowEnd > m_lastEnd)
+    if (epgWindowStart < m_lastStart || epgWindowEnd > m_lastEnd)
     {
       // reload EPG for new time interval only
       LoadEPG(epgWindowStart, epgWindowEnd);
@@ -400,8 +446,8 @@ PVR_ERROR Epg::GetEPGForChannel(int channelUid, time_t epgWindowStart, time_t ep
         MergeEpgDataIntoMedia();
 
         // doesn't matter is epg loaded or not we shouldn't try to load it for same interval
-        m_lastStart = static_cast<int>(epgWindowStart);
-        m_lastEnd = static_cast<int>(epgWindowEnd);
+        m_lastStart = epgWindowStart;
+        m_lastEnd = epgWindowEnd;
       }
     }
 
@@ -433,87 +479,91 @@ PVR_ERROR Epg::GetEPGForChannel(int channelUid, time_t epgWindowStart, time_t ep
   return PVR_ERROR_NO_ERROR;
 }
 
-namespace
-{
-  bool TvgIdMatchesCaseOrNoCase(const std::string& idOne, const std::string& idTwo, bool ignoreCaseForEpgChannelIds)
-  {
-    if (ignoreCaseForEpgChannelIds)
-      return StringUtils::EqualsNoCase(idOne, idTwo);
-    else
-      return idOne == idTwo;
-  }
-}
-
 ChannelEpg* Epg::FindEpgForChannel(const std::string& id) const
 {
-  for (auto& myChannelEpg : m_channelEpgs)
-  {
-    if (TvgIdMatchesCaseOrNoCase(myChannelEpg.GetId(), id, m_settings->IgnoreCaseForEpgChannelIds()))
-      return const_cast<ChannelEpg*>(&myChannelEpg);
-  }
+  const bool ignoreCaseForEpgChannelIds = m_settings->IgnoreCaseForEpgChannelIds();
+  const auto channelEpgIndex = m_epgByTvgIdIndex.find(
+      ignoreCaseForEpgChannelIds ? ToLowerCopy(id) : id);
+  if (channelEpgIndex != m_epgByTvgIdIndex.end())
+    return const_cast<ChannelEpg*>(&m_channelEpgs[channelEpgIndex->second]);
 
   return nullptr;
 }
 
 ChannelEpg* Epg::FindEpgForChannel(const Channel& channel) const
 {
-  for (auto& myChannelEpg : m_channelEpgs)
-  {
-    if (TvgIdMatchesCaseOrNoCase(myChannelEpg.GetId(), channel.GetTvgId(), m_settings->IgnoreCaseForEpgChannelIds()))
-      return const_cast<ChannelEpg*>(&myChannelEpg);
-  }
+  // The three scans over every channel EPG this replaced, as index lookups into the
+  // indexes built by BuildChannelEpgIndexes (first entry with a key wins, as the scans
+  // returned the first match).
+  const bool ignoreCaseForEpgChannelIds = m_settings->IgnoreCaseForEpgChannelIds();
+  auto channelEpgIndex = m_epgByTvgIdIndex.find(
+      ignoreCaseForEpgChannelIds ? ToLowerCopy(channel.GetTvgId()) : channel.GetTvgId());
+  if (channelEpgIndex != m_epgByTvgIdIndex.end())
+    return const_cast<ChannelEpg*>(&m_channelEpgs[channelEpgIndex->second]);
 
-  for (auto& myChannelEpg : m_channelEpgs)
-  {
-    for (const DisplayNamePair& displayNamePair : myChannelEpg.GetDisplayNames())
-    {
-      if (StringUtils::EqualsNoCase(displayNamePair.m_displayNameWithUnderscores, channel.GetTvgName()) ||
-          StringUtils::EqualsNoCase(displayNamePair.m_displayName, channel.GetTvgName()))
-        return const_cast<ChannelEpg*>(&myChannelEpg);
-    }
-  }
+  channelEpgIndex = m_epgByDisplayNameIndex.find(ToLowerCopy(channel.GetTvgName()));
+  if (channelEpgIndex != m_epgByDisplayNameIndex.end())
+    return const_cast<ChannelEpg*>(&m_channelEpgs[channelEpgIndex->second]);
 
-  for (auto& myChannelEpg : m_channelEpgs)
-  {
-    for (const DisplayNamePair& displayNamePair : myChannelEpg.GetDisplayNames())
-    {
-      if (StringUtils::EqualsNoCase(displayNamePair.m_displayName, channel.GetChannelName()))
-        return const_cast<ChannelEpg*>(&myChannelEpg);
-    }
-  }
+  channelEpgIndex = m_epgByM3UNameIndex.find(ToLowerCopy(channel.GetChannelName()));
+  if (channelEpgIndex != m_epgByM3UNameIndex.end())
+    return const_cast<ChannelEpg*>(&m_channelEpgs[channelEpgIndex->second]);
 
   return nullptr;
 }
 
-ChannelEpg* Epg::FindEpgForMediaEntry(const MediaEntry& mediaEntry) const
+ChannelEpg* Epg::FindEpgForMediaEntry(size_t mediaIndex) const
 {
-  for (auto& myChannelEpg : m_channelEpgs)
-  {
-    if (TvgIdMatchesCaseOrNoCase(myChannelEpg.GetId(), mediaEntry.GetTvgId(), m_settings->IgnoreCaseForEpgChannelIds()))
-      return const_cast<ChannelEpg*>(&myChannelEpg);
-  }
+  // The three passes the scans over every channel EPG made, as three index lookups: by id,
+  // then by tvg name (the display names are indexed in both spellings), then by m3u name.
+  const bool ignoreCaseForEpgChannelIds = m_settings->IgnoreCaseForEpgChannelIds();
+  const std::string_view tvgId = m_media.GetTvgId(mediaIndex);
+  auto channelEpgIndex = m_epgByTvgIdIndex.find(
+      ignoreCaseForEpgChannelIds ? ToLowerCopy(tvgId) : std::string(tvgId));
+  if (channelEpgIndex != m_epgByTvgIdIndex.end())
+    return const_cast<ChannelEpg*>(&m_channelEpgs[channelEpgIndex->second]);
 
-  for (auto& myChannelEpg : m_channelEpgs)
-  {
-    for (const DisplayNamePair& displayNamePair : myChannelEpg.GetDisplayNames())
-    {
-      if (StringUtils::EqualsNoCase(displayNamePair.m_displayNameWithUnderscores, mediaEntry.GetTvgName()) ||
-          StringUtils::EqualsNoCase(displayNamePair.m_displayName, mediaEntry.GetTvgName()))
-        return const_cast<ChannelEpg*>(&myChannelEpg);
-    }
-  }
+  channelEpgIndex = m_epgByDisplayNameIndex.find(ToLowerCopy(m_media.GetTvgName(mediaIndex)));
+  if (channelEpgIndex != m_epgByDisplayNameIndex.end())
+    return const_cast<ChannelEpg*>(&m_channelEpgs[channelEpgIndex->second]);
 
   // Note that prior to merging EPG data a media entries title will be the same a a channels name.
-  for (auto& myChannelEpg : m_channelEpgs)
-  {
-    for (const DisplayNamePair& displayNamePair : myChannelEpg.GetDisplayNames())
-    {
-      if (StringUtils::EqualsNoCase(displayNamePair.m_displayName, mediaEntry.GetM3UName()))
-        return const_cast<ChannelEpg*>(&myChannelEpg);
-    }
-  }
+  channelEpgIndex = m_epgByM3UNameIndex.find(ToLowerCopy(m_media.GetM3UName(mediaIndex)));
+  if (channelEpgIndex != m_epgByM3UNameIndex.end())
+    return const_cast<ChannelEpg*>(&m_channelEpgs[channelEpgIndex->second]);
 
   return nullptr;
+}
+
+void Epg::BuildChannelEpgIndexes()
+{
+  m_epgByTvgIdIndex.clear();
+  m_epgByDisplayNameIndex.clear();
+  m_epgByM3UNameIndex.clear();
+
+  const bool ignoreCaseForEpgChannelIds = m_settings->IgnoreCaseForEpgChannelIds();
+
+  for (size_t channelEpgIndex = 0; channelEpgIndex < m_channelEpgs.size(); channelEpgIndex++)
+  {
+    const auto& channelEpg = m_channelEpgs[channelEpgIndex];
+
+    if (!channelEpg.GetId().empty())
+    {
+      m_epgByTvgIdIndex.emplace(ignoreCaseForEpgChannelIds ? ToLowerCopy(channelEpg.GetId())
+                                                            : channelEpg.GetId(),
+                                channelEpgIndex);
+    }
+
+    for (const DisplayNamePair& displayNamePair : channelEpg.GetDisplayNames())
+    {
+      // A tvg name matches a display name in both spellings, so both spellings index it;
+      // an m3u name matches the plain display name only.
+      m_epgByDisplayNameIndex.emplace(ToLowerCopy(displayNamePair.m_displayName), channelEpgIndex);
+      m_epgByDisplayNameIndex.emplace(ToLowerCopy(displayNamePair.m_displayNameWithUnderscores),
+                                      channelEpgIndex);
+      m_epgByM3UNameIndex.emplace(ToLowerCopy(displayNamePair.m_displayName), channelEpgIndex);
+    }
+  }
 }
 
 void Epg::ApplyChannelsLogosFromEPG()
@@ -636,14 +686,57 @@ int Epg::GetEPGTimezoneShiftSecs(const Channel& myChannel) const
 
 void Epg::MergeEpgDataIntoMedia()
 {
-  for (auto& mediaEntry : m_media.GetMediaEntryList())
+  for (size_t i = 0; i < static_cast<size_t>(m_media.GetNumMedia()); ++i)
   {
-    ChannelEpg* channelEpg = FindEpgForMediaEntry(mediaEntry);
+    ChannelEpg* channelEpg = FindEpgForMediaEntry(i);
 
     // If we have a channel EPG with entries for this media entry
     // then return the first entry as matching. This is a common pattern
     // for channel that only contain a single media item.
     if (channelEpg && !channelEpg->GetEpgEntries().empty())
-      mediaEntry.UpdateFrom(channelEpg->GetEpgEntries().begin()->second, m_genreMappings);
+      m_media.UpdateFromEpg(i, channelEpg->GetEpgEntries().begin()->second, m_genreMappings);
   }
+
+  // The titles, and with them the folder titles, may have changed.
+  m_media.ClearFolderTitleCounts();
+
+  PruneUnusedChannelEpgs();
+}
+
+void Epg::PruneUnusedChannelEpgs()
+{
+  if (m_channelEpgs.empty() || m_channels.GetChannelsAmount() == 0)
+    return;
+
+  // After the merge, channel EPGs not matching any real channel are never requested by
+  // Kodi; drop them to free their entries.
+  std::vector<bool> keep(m_channelEpgs.size(), false);
+  for (const auto& channel : m_channels.GetChannelsList())
+  {
+    const ChannelEpg* channelEpg = FindEpgForChannel(channel);
+    if (channelEpg)
+      keep[static_cast<size_t>(channelEpg - m_channelEpgs.data())] = true;
+  }
+
+  bool pruned = false;
+  size_t keptCount = 0;
+  for (const bool kept : keep)
+  {
+    if (kept)
+      ++keptCount;
+    else
+      pruned = true;
+  }
+  if (!pruned)
+    return;
+
+  std::vector<ChannelEpg> kept;
+  kept.reserve(keptCount);
+  for (size_t i = 0; i < m_channelEpgs.size(); ++i)
+  {
+    if (keep[i])
+      kept.emplace_back(std::move(m_channelEpgs[i]));
+  }
+  m_channelEpgs = std::move(kept);
+  BuildChannelEpgIndexes();
 }

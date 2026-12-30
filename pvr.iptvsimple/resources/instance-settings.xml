@@ -1004,6 +1004,13 @@
           <control type="edit" format="string" />
         </setting>
       </group>
+      <group id="4" label="30808">
+        <setting id="verboseLogging" type="boolean" label="30809" help="30810">
+          <level>2</level>
+          <default>false</default>
+          <control type="toggle" />
+        </setting>
+      </group>
     </category>
 
   </section>

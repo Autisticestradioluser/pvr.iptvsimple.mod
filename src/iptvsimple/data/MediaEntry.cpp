@@ -13,6 +13,8 @@
 #include <kodi/General.h>
 #include <kodi/tools/StringUtils.h>
 
+#include <sstream>
+
 using namespace iptvsimple;
 using namespace iptvsimple::data;
 using namespace kodi::tools;
@@ -59,11 +61,10 @@ void MediaEntry::Reset()
   m_tvgShift = 0;
 }
 
-namespace {
-
-std::string ExtractFolderTitle(const std::string& title)
+std::string MediaEntry::ExtractFolderTitle(const std::string& title)
 {
-  std::regex pattern(" *[sS]\\.?[0-9]+ ?[eE][pP]?\\.?[0-9]+/?[0-9]*");
+  // One compiled pattern shared by every call; this runs for each media entry, twice.
+  static const std::regex pattern(" *[sS]\\.?[0-9]+ ?[eE][pP]?\\.?[0-9]+/?[0-9]*");
   std::stringstream result;
   std::regex_replace(std::ostream_iterator<char>(result), title.begin(), title.end(), pattern, "");
   std::string folderTitle = result.str();
@@ -75,9 +76,7 @@ std::string ExtractFolderTitle(const std::string& title)
   return title;
 }
 
-}
-
-void MediaEntry::UpdateFrom(iptvsimple::data::Channel channel)
+void MediaEntry::UpdateFrom(const iptvsimple::data::Channel& channel)
 {
   m_radio = channel.IsRadio();
   // we store channel name here in case there is no epg entry
@@ -96,81 +95,7 @@ void MediaEntry::UpdateFrom(iptvsimple::data::Channel channel)
   m_folderTitle = ExtractFolderTitle(m_title);
 }
 
-void MediaEntry::UpdateFrom(iptvsimple::data::EpgEntry epgEntry, const std::vector<EpgGenre>& genreMappings)
-{
-  // All from Base Entry
-  m_startTime = epgEntry.GetStartTime();
-  m_duration = epgEntry.GetEndTime() - epgEntry.GetStartTime();
-  m_genreType = epgEntry.GetGenreType();
-  m_genreSubType = epgEntry.GetGenreSubType();
-  m_year = epgEntry.GetYear();
-  m_episodeNumber = epgEntry.GetEpisodeNumber();
-  m_episodePartNumber = epgEntry.GetEpisodePartNumber();
-  m_seasonNumber = epgEntry.GetSeasonNumber();
-  m_firstAired = epgEntry.GetFirstAired();
-  m_title = epgEntry.GetTitle();
-  m_episodeName = epgEntry.GetEpisodeName();
-  m_plotOutline = epgEntry.GetPlotOutline();
-  m_plot = epgEntry.GetPlot();
-  if (!epgEntry.GetIconPath().empty())
-    m_iconPath = epgEntry.GetIconPath();
-  m_genreString = epgEntry.GetGenreString();
-  if (SetEpgGenre(genreMappings))
-  {
-    if (m_settings->UseEpgGenreTextWhenMapping())
-    {
-      //Setting this value in sub type allows custom text to be displayed
-      //while still sending the type used for EPG colour
-      m_genreSubType = EPG_GENRE_USE_STRING;
-    }
-  }
-  else
-  {
-    m_genreType = EPG_GENRE_USE_STRING;
-  }
-  m_cast = epgEntry.GetCast();
-  m_director = epgEntry.GetDirector();
-  m_writer = epgEntry.GetWriter();
-
-  m_parentalRating = epgEntry.GetParentalRating();
-  m_parentalRatingSystem = epgEntry.GetParentalRatingSystem();
-  m_parentalRatingIconPath = epgEntry.GetParentalRatingIconPath();
-  m_starRating = epgEntry.GetStarRating();
-
-  m_new = epgEntry.IsNew();
-  m_premiere = epgEntry.IsPremiere();
-
-  m_folderTitle = ExtractFolderTitle(m_title);
-}
-
-bool MediaEntry::SetEpgGenre(const std::vector<EpgGenre> genreMappings)
-{
-  if (genreMappings.empty())
-    return false;
-
-  for (const auto& genre : StringUtils::Split(m_genreString, EPG_STRING_TOKEN_SEPARATOR))
-  {
-    if (genre.empty())
-      continue;
-
-    for (const auto& genreMapping : genreMappings)
-    {
-      if (StringUtils::EqualsNoCase(genreMapping.GetGenreString(), genre))
-      {
-        m_genreType = genreMapping.GetGenreType();
-        m_genreSubType = genreMapping.GetGenreSubType();
-        return true;
-      }
-    }
-  }
-
-  return false;
-}
-
-namespace
-{
-
-std::string GetSeasonPrefix(int seasonNumber)
+std::string MediaEntry::GetSeasonPrefix(int seasonNumber)
 {
   if (seasonNumber != EPG_TAG_INVALID_SERIES_EPISODE)
   {
@@ -182,6 +107,9 @@ std::string GetSeasonPrefix(int seasonNumber)
 
   return {};
 }
+
+namespace
+{
 
 std::string GetEpisodePrefix(int episodeNumber)
 {
@@ -196,10 +124,22 @@ std::string GetEpisodePrefix(int episodeNumber)
   return {};
 }
 
-std::string CreateTitle(const std::string& title, int seasonNumber, int episodeNumber, std::shared_ptr<InstanceSettings> settings)
-{
-  std::string newTitle;
+} // unnamed namespace
 
+bool MediaEntry::LastPathSegmentEquals(const std::string& directory, const std::string& title)
+{
+  std::string path = directory;
+  while (!path.empty() && path.back() == '/')
+    path.pop_back();
+
+  const size_t slash = path.rfind('/');
+  const std::string segment = (slash == std::string::npos) ? path : path.substr(slash + 1);
+
+  return !segment.empty() && StringUtils::EqualsNoCase(segment, title);
+}
+
+std::string MediaEntry::CreateTitle(const std::string& title, int seasonNumber, int episodeNumber, std::shared_ptr<InstanceSettings> settings)
+{
   if (settings->IncludeShowInfoInMediaTitle() &&
       (seasonNumber != EPG_TAG_INVALID_SERIES_EPISODE ||
        episodeNumber != EPG_TAG_INVALID_SERIES_EPISODE))
@@ -217,7 +157,7 @@ std::string CreateTitle(const std::string& title, int seasonNumber, int episodeN
   return title;
 }
 
-std::string FixPath(const std::string& path)
+std::string MediaEntry::FixPath(const std::string& path)
 {
   std::string newPath = path;
 
@@ -237,79 +177,9 @@ std::string FixPath(const std::string& path)
   return newPath;
 }
 
-} // unamed namespace
-
 void MediaEntry::SetDirectory(const std::string& value)
 {
   m_directory = FixPath(value);
-}
-
-
-void MediaEntry::UpdateTo(kodi::addon::PVRRecording& left, bool isInVirtualMediaEntryFolder, bool haveMediaTypes)
-{
-  left.SetTitle(CreateTitle(m_title, m_seasonNumber, m_episodeNumber, m_settings));
-  left.SetPlotOutline(m_plotOutline);
-  left.SetPlot(m_plot);
-  // left.SetCast(m_cast);
-  // left.SetDirector(m_director);
-  // left.SetWriter(m_writer);
-  left.SetYear(m_year);
-  left.SetIconPath(m_iconPath);
-  left.SetGenreType(m_genreType);
-  left.SetGenreSubType(m_genreSubType);
-  left.SetGenreDescription(m_genreString);
-  // if (m_parentalRatingSystem.empty())
-  //   left.SetParentalRatingCode(m_parentalRating);
-  // else
-  //   left.SetParentalRatingCode(m_parentalRatingSystem + "-" + m_parentalRating);
-  // left.SetStarRating(m_starRating);
-  left.SetSeriesNumber(m_seasonNumber);
-  left.SetEpisodeNumber(m_episodeNumber);
-  left.SetEpisodePartNumber(m_episodePartNumber);
-  left.SetEpisodeName(m_episodeName);
-  left.SetFirstAired(m_firstAired);
-  int iFlags = EPG_TAG_FLAG_UNDEFINED;
-  if (m_new)
-    iFlags |= EPG_TAG_FLAG_IS_NEW;
-  if (m_premiere)
-    iFlags |= EPG_TAG_FLAG_IS_PREMIERE;
-  left.SetFlags(iFlags);
-
-  // From Media Tag
-  left.SetRecordingId(m_mediaEntryId);
-  left.SetRecordingTime(m_startTime);
-  left.SetDuration(m_duration);
-  left.SetPlayCount(m_playCount);
-  left.SetLastPlayedPosition(m_lastPlayedPosition);
-  left.SetProviderName(m_providerName);
-  left.SetClientProviderUid(m_providerUniqueId);
-  if (m_radio)
-    left.SetChannelType(PVR_RECORDING_CHANNEL_TYPE_RADIO);
-  else
-    left.SetChannelType(PVR_RECORDING_CHANNEL_TYPE_TV);
-  left.SetSizeInBytes(m_sizeInBytes);
-
-  std::string newDirectory = FixPath(m_directory);
-  if (m_settings->GroupMediaByTitle() && isInVirtualMediaEntryFolder)
-  {
-    if (m_settings->GroupMediaBySeason())
-    {
-      if (m_seasonNumber != EPG_TAG_INVALID_SERIES_EPISODE)
-      {
-        newDirectory = StringUtils::Format("%s%s/%s/", newDirectory.c_str(), m_title.c_str(), GetSeasonPrefix(m_seasonNumber).c_str());
-      }
-      else
-      {
-        static std::regex pattern("^.*([sS]\\.?[0-9]+) ?[^]*$");
-        std::string seasonText = GetMatchTextFromString(m_title, pattern);
-
-        if (!seasonText.empty())
-          newDirectory = StringUtils::Format("%s%s/%s/", newDirectory.c_str(), m_folderTitle.c_str(), seasonText.c_str());
-      }
-    }
-  }
-
-  left.SetDirectory(newDirectory);
 }
 
 std::string MediaEntry::GetProperty(const std::string& propName) const

@@ -52,6 +52,10 @@ namespace iptvsimple
         m_catchupCorrectionSecs(c.GetCatchupCorrectionSecs()), m_tvgId(c.GetTvgId()), m_tvgName(c.GetTvgName()),
         m_providerUniqueId(c.GetProviderUniqueId()), m_properties(c.GetProperties()),
         m_inputStreamName(c.GetInputStreamName()), m_settings(c.m_settings) {};
+      // The hand-written copy constructor would otherwise suppress the implicit move, and
+      // every added channel, and every vector growth, would deep-copy all of its strings.
+      Channel(Channel&& other) noexcept = default;
+      Channel& operator=(Channel&& other) noexcept = default;
       ~Channel() = default;
 
       bool IsRadio() const { return m_radio; }

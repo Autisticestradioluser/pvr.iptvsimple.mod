@@ -1202,6 +1202,21 @@ msgid "Select how to use the M3U group title in the path. Note that it will only
 msgstr ""
 
 #. label: Media - mediaForcePlaylist
-msgctxt "#30806"
+msgctxt "#30807"
 msgid "Force the full playlist to be media, regardless of what tags are present.  Since the introduction of multiple instances for PVR add-ons this option can be useful."
+msgstr ""
+
+#. label: Advanced - verbose logging group
+msgctxt "#30808"
+msgid "Logging"
+msgstr ""
+
+#. label: Advanced - verboseLogging
+msgctxt "#30809"
+msgid "Verbose logging"
+msgstr ""
+
+#. help: Advanced - verboseLogging
+msgctxt "#30810"
+msgid "Log every playlist line and every entry as it is loaded. Off, the load logs only summaries; on, the details are also written (needed when diagnosing a playlist). Large playlists load noticeably faster with this off."
 msgstr ""

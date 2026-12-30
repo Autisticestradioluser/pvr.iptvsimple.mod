@@ -28,7 +28,7 @@ bool ChannelEpg::UpdateFrom(const xml_node& channelNode, Channels& channels, Med
     haveDisplayNames = true;
 
     const std::string name = displayNameNode.child_value();
-    if (channels.FindChannel(m_id, name) || media.FindMediaEntry(m_id, name))
+    if (channels.FindChannel(m_id, name) || media.HasMediaEntry(m_id, name))
     {
       foundChannel = true;
       AddDisplayName(name);
@@ -36,7 +36,7 @@ bool ChannelEpg::UpdateFrom(const xml_node& channelNode, Channels& channels, Med
   }
 
   // If there are no display names just check if the id matches a channel
-  if (!haveDisplayNames && (channels.FindChannel(m_id, "") || media.FindMediaEntry(m_id, "")))
+  if (!haveDisplayNames && (channels.FindChannel(m_id, "") || media.HasMediaEntry(m_id, "")))
     foundChannel = true;
 
   if (!foundChannel)

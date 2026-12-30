@@ -8,6 +8,7 @@
 #include "InstanceSettings.h"
 
 #include "utilities/FileUtils.h"
+#include "utilities/Logger.h"
 #include "utilities/XMLUtils.h"
 
 #include <pugixml.hpp>
@@ -124,6 +125,11 @@ void InstanceSettings::ReadSettings()
   m_instance.CheckInstanceSettingString("logoBaseUrl", m_logoBaseUrl);
   m_instance.CheckInstanceSettingEnum<EpgLogosMode>("logoFromEpg", m_epgLogosMode);
   m_instance.CheckInstanceSettingBoolean("useLogosLocalPathOnly", m_useLocalLogosOnly);
+
+  // Logging. The logger is shared by every instance, so the last instance created decides;
+  // the per-line load messages are what this setting turns back on.
+  m_instance.CheckInstanceSettingBoolean("verboseLogging", m_verboseLogging);
+  Logger::SetLogLevel(m_verboseLogging ? LogLevel::LEVEL_DEBUG : LogLevel::LEVEL_INFO);
 
   // Media
   m_instance.CheckInstanceSettingBoolean("mediaEnabled", m_mediaEnabled);
@@ -297,6 +303,12 @@ ADDON_STATUS InstanceSettings::SetSetting(const std::string& settingName, const 
   else if (settingName == "useLogosLocalPathOnly")
     return SetSetting<bool, ADDON_STATUS>(settingName, settingValue, m_useLocalLogosOnly, ADDON_STATUS_OK, ADDON_STATUS_OK);
   // Media
+  else if (settingName == "verboseLogging")
+  {
+    ADDON_STATUS status = SetSetting<bool, ADDON_STATUS>(settingName, settingValue, m_verboseLogging, ADDON_STATUS_OK, ADDON_STATUS_OK);
+    Logger::SetLogLevel(m_verboseLogging ? LogLevel::LEVEL_DEBUG : LogLevel::LEVEL_INFO);
+    return status;
+  }
   else if (settingName == "mediaEnabled")
     return SetSetting<bool, ADDON_STATUS>(settingName, settingValue, m_mediaEnabled, ADDON_STATUS_OK, ADDON_STATUS_OK);
   else if (settingName == "mediaGroupByTitle")

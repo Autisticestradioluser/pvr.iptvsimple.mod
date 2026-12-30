@@ -13,6 +13,8 @@
 
 #include <memory>
 #include <string>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <kodi/addon-instance/pvr/ChannelGroups.h>
@@ -41,6 +43,13 @@ namespace iptvsimple
   private:
     const iptvsimple::Channels& m_channels;
     std::vector<iptvsimple::data::ChannelGroup> m_channelGroups;
+
+    // Groups already resolved by name during this load, mapped to their unique id and radio
+    // flag. A large playlist names the same group for every one of its entries, and adding a
+    // group rescans the whole list for the existing one each time; the cache makes the repeat
+    // a lookup. The radio flag travels with the id because a name can name both a TV group
+    // and a Radio group.
+    std::unordered_map<std::string, std::pair<int, bool>> m_groupNameCache;
 
     bool m_channelGroupsLoadFailed = false;
 

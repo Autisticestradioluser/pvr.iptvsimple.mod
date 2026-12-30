@@ -26,6 +26,7 @@ bool ChannelGroups::Init()
 void ChannelGroups::Clear()
 {
   m_channelGroups.clear();
+  m_groupNameCache.clear();
   m_channelGroupsLoadFailed = false;
   m_groupBackendOrderPosition = 0;
 }
@@ -98,6 +99,14 @@ PVR_ERROR ChannelGroups::GetChannelGroupMembers(const kodi::addon::PVRChannelGro
 
 int ChannelGroups::AddChannelGroup(iptvsimple::data::ChannelGroup& channelGroup)
 {
+  const std::string originalGroupName = channelGroup.GetGroupName();
+
+  // Every entry of a group names that same group, so the second and every later entry of a
+  // group resolves through the cache instead of rescanning the whole group list.
+  const auto cachedGroup = m_groupNameCache.find(originalGroupName);
+  if (cachedGroup != m_groupNameCache.end() && cachedGroup->second.second == channelGroup.IsRadio())
+    return cachedGroup->second.first;
+
   const ChannelGroup* existingChannelGroup = FindChannelGroup(channelGroup.GetGroupName());
 
   if (existingChannelGroup && channelGroup.IsRadio() != existingChannelGroup->IsRadio())
@@ -119,11 +128,16 @@ int ChannelGroups::AddChannelGroup(iptvsimple::data::ChannelGroup& channelGroup)
     channelGroup.SetPosition(m_groupBackendOrderPosition++);
 
     m_channelGroups.emplace_back(channelGroup);
+    m_groupNameCache.emplace(originalGroupName,
+                              std::make_pair(channelGroup.GetUniqueId(), channelGroup.IsRadio()));
 
     Logger::Log(LEVEL_DEBUG, "%s - Added group: %s, with uniqueId: %d", __FUNCTION__, channelGroup.GetGroupName().c_str(), channelGroup.GetUniqueId());
 
     return channelGroup.GetUniqueId();
   }
+
+  m_groupNameCache.emplace(originalGroupName,
+                           std::make_pair(existingChannelGroup->GetUniqueId(), channelGroup.IsRadio()));
 
   Logger::Log(LEVEL_DEBUG, "%s - Did not add group: %s, as it already exists with uniqueId: %d", __FUNCTION__, existingChannelGroup->GetGroupName().c_str(), existingChannelGroup->GetUniqueId());
 
@@ -186,4 +200,8 @@ void ChannelGroups::RemoveEmptyGroups()
     std::remove_if(m_channelGroups.begin(), m_channelGroups.end(),
         [](const ChannelGroup& channelGroup) { return channelGroup.IsEmpty(); }),
     m_channelGroups.end());
+
+  // Groups were removed, so cached name resolutions may point at groups that no longer
+  // exist; the next add resolves names against the list as it is now.
+  m_groupNameCache.clear();
 }

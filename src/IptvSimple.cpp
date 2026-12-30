@@ -37,6 +37,14 @@ IptvSimple::IptvSimple(const kodi::addon::IInstanceInfo& instance) : iptvsimple:
 IptvSimple::~IptvSimple()
 {
   Logger::Log(LEVEL_DEBUG, "%s Stopping update thread...", __FUNCTION__);
+  m_stopping = true;
+
+  // Stop the connection manager first. Its worker thread may still be running
+  // ConnectionEstablished(), which starts the update thread; joining it before touching
+  // m_thread ensures no joinable thread is created after m_thread was joined.
+  if (connectionManager)
+    connectionManager->Stop();
+
   m_running = false;
   if (m_thread.joinable())
     m_thread.join();
@@ -47,9 +55,8 @@ IptvSimple::~IptvSimple()
   m_providers.Clear();
   m_epg.Clear();
 
-  if (connectionManager)
-    connectionManager->Stop();
   delete connectionManager;
+  connectionManager = nullptr;
 }
 
 /* **************************************************************************
@@ -63,6 +70,9 @@ void IptvSimple::ConnectionLost()
 
 void IptvSimple::ConnectionEstablished()
 {
+  if (m_stopping)
+    return;
+
   m_channels.Init();
   m_channelGroups.Init();
   m_providers.Init();
@@ -74,7 +84,14 @@ void IptvSimple::ConnectionEstablished()
     m_channels.ChannelsLoadFailed();
     m_channelGroups.ChannelGroupsLoadFailed();
   }
+
+  if (m_stopping)
+    return;
+
   m_epg.Init(EpgMaxPastDays(), EpgMaxFutureDays());
+
+  if (m_stopping)
+    return;
 
   kodi::Log(ADDON_LOG_INFO, "%s Starting separate client update thread...", __FUNCTION__);
 
@@ -465,16 +482,26 @@ PVR_ERROR IptvSimple::GetRecordings(bool deleted, kodi::addon::PVRRecordingsResu
 {
   if (!deleted)
   {
+    // Transfer in chunks so only a small batch of converted entries is held at a time.
+    // The lock is kept for the whole transfer: the entries must not change between chunks.
+    constexpr size_t chunkSize = 512;
+    size_t total = 0;
     std::vector<kodi::addon::PVRRecording> media;
+    const std::lock_guard<std::mutex> lock(m_mutex);
+
+    for (size_t first = 0;; first += chunkSize)
     {
-      std::lock_guard<std::mutex> lock(m_mutex);
-      m_media.GetMedia(media);
+      const size_t count = m_media.GetMediaChunk(first, chunkSize, media);
+
+      for (const auto& mediaTag : media)
+        results.Add(mediaTag);
+
+      total += count;
+      if (count < chunkSize)
+        break;
     }
 
-    for (const auto& mediaTag : media)
-      results.Add(mediaTag);
-
-    Logger::Log(LEVEL_DEBUG, "%s - media available '%d'", __func__, media.size());
+    Logger::Log(LEVEL_DEBUG, "%s - media available '%d'", __func__, total);
   }
 
   return PVR_ERROR_NO_ERROR;

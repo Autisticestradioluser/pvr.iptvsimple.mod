@@ -93,7 +93,9 @@ bool PlaylistLoader::LoadPlayList()
     return false;
   }
 
-  std::stringstream stream(playlistContent);
+  // The buffer moves into the stream instead of being copied into it: the playlist text is
+  // the single largest allocation of a load, and holding it twice is what this avoids.
+  std::stringstream stream(std::move(playlistContent));
 
   /* load channels */
   bool isFirstLine = true;
@@ -190,9 +192,16 @@ bool PlaylistLoader::LoadPlayList()
 
       if (!groupNamesListString.empty())
       {
-        ParseAndAddChannelGroups(groupNamesListString, currentChannelGroupIdList, tmpChannel.IsRadio());
-        groupsFromBeginDirective = false;
-        channelHadGroups = true;
+        // Media entries are not members of channel groups; the group names only feed the
+        // media directory and the optional only-groups gate. Resolving them for media anyway
+        // creates groups that are removed again right after the load, so when the gate is
+        // off they are left unresolved and any earlier group state stands.
+        if (!isMediaEntry || m_settings->AllowTVChannelGroupsOnly())
+        {
+          ParseAndAddChannelGroups(groupNamesListString, currentChannelGroupIdList, tmpChannel.IsRadio());
+          groupsFromBeginDirective = false;
+          channelHadGroups = true;
+        }
       }
     }
     else if (StringUtils::StartsWith(line, KODIPROP_MARKER)) //#KODIPROP:
@@ -280,6 +289,9 @@ bool PlaylistLoader::LoadPlayList()
   }
 
   stream.clear();
+
+  // Release the vector growth slack so the loaded playlist only holds what it needs.
+  m_media.ShrinkToFit();
 
   //Now we need to remove any emptry channel groups. We do this as we may have added some while loading media entries.
   m_channelGroups.RemoveEmptyGroups();
@@ -393,6 +405,24 @@ std::string PlaylistLoader::ParseIntoChannel(const std::string& line, Channel& c
       {
         channel.SetChannelNumber(std::atoi(strChnlNo.c_str()));
       }
+    }
+
+    // Media entries can carry their own season and episode, which folder them in the
+    // recordings view without depending on EPG data.
+    const std::string strSeasonNumber = ReadMarkerValue(infoLine, TVG_INFO_SEASON_MARKER);
+    if (!strSeasonNumber.empty())
+    {
+      const int seasonNumber = std::atoi(strSeasonNumber.c_str());
+      if (seasonNumber > 0)
+        mediaEntry.SetSeasonNumber(seasonNumber);
+    }
+
+    const std::string strEpisodeNumber = ReadMarkerValue(infoLine, TVG_INFO_EPISODE_MARKER);
+    if (!strEpisodeNumber.empty())
+    {
+      const int episodeNumber = std::atoi(strEpisodeNumber.c_str());
+      if (episodeNumber > 0)
+        mediaEntry.SetEpisodeNumber(episodeNumber);
     }
 
     double tvgShiftDecimal = std::atof(strTvgShift.c_str());

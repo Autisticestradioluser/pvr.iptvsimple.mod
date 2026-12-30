@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -68,6 +69,14 @@ namespace iptvsimple
       void SetPrefix(const std::string& prefix);
 
       /**
+       * Sets the minimum level a message must have to be formatted and forwarded at
+       * all. Levels below it return before any formatting, so a debug-disabled run
+       * does not pay for the many per-line debug messages the load paths emit.
+       * @param level the minimum level to log
+       */
+      static void SetLogLevel(LogLevel level);
+
+      /**
        * Replaces the specified text in every later log message
        * @param text the text to hide, e.g. login details in a URL
        * @param replacement what is logged instead
@@ -86,6 +95,13 @@ namespace iptvsimple
        * The log message prefix
        */
       std::string m_prefix;
+
+      /**
+       * The minimum level a message must have to be logged. The default keeps debug
+       * messages, so nothing changes until the instance settings lower it. The settings
+       * path writes it while the load and EPG threads read it, so it is atomic.
+       */
+      std::atomic<LogLevel> m_logLevel{LEVEL_DEBUG};
 
       // Longest first, so a password that begins with an older one is still hidden whole
       struct LongestFirst

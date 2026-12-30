@@ -33,6 +33,12 @@ void Logger::Log(LogLevel level, const char* message, ...)
 {
   auto& logger = GetInstance();
 
+  // Below the configured level nothing is formatted, redacted or forwarded. Checking here,
+  // before FormatV, keeps the per-line and per-entry debug messages of the load paths free
+  // whenever verbose logging is off.
+  if (level < logger.m_logLevel.load())
+    return;
+
   std::string logMessage;
 
   // Prepend the prefix when set
@@ -64,6 +70,11 @@ void Logger::SetImplementation(LoggerImplementation implementation)
 void Logger::SetPrefix(const std::string& prefix)
 {
   m_prefix = prefix;
+}
+
+void Logger::SetLogLevel(LogLevel level)
+{
+  GetInstance().m_logLevel.store(level);
 }
 
 void Logger::AddRedaction(const std::string& text, const std::string& replacement)

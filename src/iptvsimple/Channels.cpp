@@ -116,7 +116,7 @@ bool Channels::AddChannel(Channel& channel, std::vector<int>& groupIdList, Chann
   if (!belongsToGroup && channelHadGroups)
     return false;
 
-  m_channels.emplace_back(channel);
+  m_channels.emplace_back(std::move(channel));
 
   m_currentChannelNumber++;
 
@@ -145,7 +145,8 @@ const Channel* Channels::FindChannel(const std::string& id, const std::string& d
   if (displayName.empty())
     return nullptr;
 
-  const std::string convertedDisplayName = std::regex_replace(displayName, std::regex(" "), "_");
+  static const std::regex spaceToUnderscore(" ");
+  const std::string convertedDisplayName = std::regex_replace(displayName, spaceToUnderscore, "_");
   for (const auto& myChannel : m_channels)
   {
     if (StringUtils::EqualsNoCase(myChannel.GetTvgName(), convertedDisplayName) ||

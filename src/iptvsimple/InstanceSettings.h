@@ -354,6 +354,9 @@ namespace iptvsimple
     bool m_mediaForcePlaylist = false;
     bool m_showVodAsRecordings = true;
 
+    // Logging
+    bool m_verboseLogging = false;
+
     // Timeshift
     bool m_timeshiftEnabled = false;
     bool m_timeshiftEnabledAll = true;
