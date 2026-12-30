@@ -183,7 +183,7 @@ void IptvSimple::Process()
     }
 
     std::lock_guard<std::mutex> lock(m_mutex);
-    if (m_running && m_reloadChannelsGroupsAndEPG)
+    if (m_running && m_reloadChannelsGroupsAndEPG && !m_recordingTransferActive)
     {
       std::this_thread::sleep_for(std::chrono::milliseconds(1000));
 
@@ -483,15 +483,25 @@ PVR_ERROR IptvSimple::GetRecordings(bool deleted, kodi::addon::PVRRecordingsResu
   if (!deleted)
   {
     // Transfer in chunks so only a small batch of converted entries is held at a time.
-    // The lock is kept for the whole transfer: the entries must not change between chunks.
+    // The lock is only held while converting a chunk, so EPG/channel requests can run
+    // between chunks; the media store is not reloaded while a transfer is in progress.
     constexpr size_t chunkSize = 512;
     size_t total = 0;
     std::vector<kodi::addon::PVRRecording> media;
-    const std::lock_guard<std::mutex> lock(m_mutex);
+
+    {
+      const std::lock_guard<std::mutex> lock(m_mutex);
+      m_recordingTransferActive = true;
+      m_epg.SetMediaMergeDeferred(true);
+    }
 
     for (size_t first = 0;; first += chunkSize)
     {
-      const size_t count = m_media.GetMediaChunk(first, chunkSize, media);
+      size_t count = 0;
+      {
+        const std::lock_guard<std::mutex> lock(m_mutex);
+        count = m_media.GetMediaChunk(first, chunkSize, media);
+      }
 
       for (const auto& mediaTag : media)
         results.Add(mediaTag);
@@ -499,6 +509,12 @@ PVR_ERROR IptvSimple::GetRecordings(bool deleted, kodi::addon::PVRRecordingsResu
       total += count;
       if (count < chunkSize)
         break;
+    }
+
+    {
+      const std::lock_guard<std::mutex> lock(m_mutex);
+      m_recordingTransferActive = false;
+      m_epg.SetMediaMergeDeferred(false);
     }
 
     Logger::Log(LEVEL_DEBUG, "%s - media available '%d'", __func__, total);

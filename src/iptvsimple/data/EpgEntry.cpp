@@ -30,13 +30,19 @@ void EpgEntry::UpdateTo(kodi::addon::PVREPGTag& left, int iChannelUid, int timeS
   left.SetUniqueChannelId(iChannelUid);
   left.SetStartTime(m_startTime + timeShift);
   left.SetEndTime(m_endTime + timeShift);
-  left.SetPlotOutline(m_plotOutline);
-  left.SetPlot(m_plot);
-  left.SetCast(m_cast);
-  left.SetDirector(m_director);
-  left.SetWriter(m_writer);
+  if (!m_plotOutline.empty())
+    left.SetPlotOutline(m_plotOutline);
+  if (!m_plot.empty())
+    left.SetPlot(m_plot);
+  if (!m_cast.empty())
+    left.SetCast(m_cast);
+  if (!m_director.empty())
+    left.SetDirector(m_director);
+  if (!m_writer.empty())
+    left.SetWriter(m_writer);
   left.SetYear(m_year);
-  left.SetIconPath(m_iconPath);
+  if (!m_iconPath.empty())
+    left.SetIconPath(m_iconPath);
   if (SetEpgGenre(genreMappings))
   {
     left.SetGenreType(m_genreType);
@@ -57,16 +63,21 @@ void EpgEntry::UpdateTo(kodi::addon::PVREPGTag& left, int iChannelUid, int timeS
     left.SetGenreType(EPG_GENRE_USE_STRING);
     left.SetGenreDescription(m_genreString);
   }
-  if (m_parentalRatingSystem.empty())
-    left.SetParentalRatingCode(m_parentalRating);
-  else
-    left.SetParentalRatingCode(m_parentalRatingSystem + "-" + m_parentalRating);
+  if (!m_parentalRatingSystem.empty() || !m_parentalRating.empty())
+  {
+    if (m_parentalRatingSystem.empty())
+      left.SetParentalRatingCode(m_parentalRating);
+    else
+      left.SetParentalRatingCode(m_parentalRatingSystem + "-" + m_parentalRating);
+  }
   left.SetStarRating(m_starRating);
   left.SetSeriesNumber(m_seasonNumber);
   left.SetEpisodeNumber(m_episodeNumber);
   left.SetEpisodePartNumber(m_episodePartNumber);
-  left.SetEpisodeName(m_episodeName);
-  left.SetFirstAired(m_firstAired);
+  if (!m_episodeName.empty())
+    left.SetEpisodeName(m_episodeName);
+  if (!m_firstAired.empty())
+    left.SetFirstAired(m_firstAired);
   int iFlags = EPG_TAG_FLAG_UNDEFINED;
   if (m_new)
     iFlags |= EPG_TAG_FLAG_IS_NEW;
@@ -75,7 +86,7 @@ void EpgEntry::UpdateTo(kodi::addon::PVREPGTag& left, int iChannelUid, int timeS
   left.SetFlags(iFlags);
 }
 
-bool EpgEntry::SetEpgGenre(const std::vector<EpgGenre> genreMappings)
+bool EpgEntry::SetEpgGenre(const std::vector<EpgGenre>& genreMappings)
 {
   if (genreMappings.empty())
     return false;

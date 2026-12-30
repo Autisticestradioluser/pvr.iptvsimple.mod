@@ -126,19 +126,34 @@ std::string GetEpisodePrefix(int episodeNumber)
 
 } // unnamed namespace
 
-bool MediaEntry::LastPathSegmentEquals(const std::string& directory, const std::string& title)
+bool MediaEntry::LastPathSegmentEquals(std::string_view directory, std::string_view title)
 {
-  std::string path = directory;
-  while (!path.empty() && path.back() == '/')
-    path.pop_back();
+  while (!directory.empty() && directory.back() == '/')
+    directory.remove_suffix(1);
 
-  const size_t slash = path.rfind('/');
-  const std::string segment = (slash == std::string::npos) ? path : path.substr(slash + 1);
+  const size_t slash = directory.rfind('/');
+  const std::string_view segment =
+      (slash == std::string_view::npos) ? directory : directory.substr(slash + 1);
 
-  return !segment.empty() && StringUtils::EqualsNoCase(segment, title);
+  if (segment.empty() || segment.size() != title.size())
+    return false;
+
+  for (size_t i = 0; i < segment.size(); ++i)
+  {
+    char a = segment[i];
+    char b = title[i];
+    if (a >= 'A' && a <= 'Z')
+      a = static_cast<char>(a - 'A' + 'a');
+    if (b >= 'A' && b <= 'Z')
+      b = static_cast<char>(b - 'A' + 'a');
+    if (a != b)
+      return false;
+  }
+
+  return true;
 }
 
-std::string MediaEntry::CreateTitle(const std::string& title, int seasonNumber, int episodeNumber, std::shared_ptr<InstanceSettings> settings)
+std::string MediaEntry::CreateTitle(std::string_view title, int seasonNumber, int episodeNumber, std::shared_ptr<InstanceSettings> settings)
 {
   if (settings->IncludeShowInfoInMediaTitle() &&
       (seasonNumber != EPG_TAG_INVALID_SERIES_EPISODE ||
@@ -151,29 +166,30 @@ std::string MediaEntry::CreateTitle(const std::string& title, int seasonNumber, 
       newTitle += GetEpisodePrefix(episodeNumber);
 
     if (!newTitle.empty())
-      return newTitle + " - " + title;
+    {
+      newTitle.append(" - ");
+      newTitle.append(title.data(), title.size());
+      return newTitle;
+    }
   }
 
-  return title;
+  return std::string(title);
 }
 
-std::string MediaEntry::FixPath(const std::string& path)
+std::string MediaEntry::FixPath(std::string_view path)
 {
-  std::string newPath = path;
-
   if (path.empty())
-  {
-    newPath = "/";
-  }
-  else
-  {
-    if (!StringUtils::StartsWith(newPath, "/"))
-      newPath = "/" + newPath;
+    return "/";
 
-    if (!StringUtils::EndsWith(newPath, "/"))
-      newPath = newPath + "/";
-  }
-
+  const bool addFront = path.front() != '/';
+  const bool addBack = path.back() != '/';
+  std::string newPath;
+  newPath.reserve(path.size() + (addFront ? 1 : 0) + (addBack ? 1 : 0));
+  if (addFront)
+    newPath.push_back('/');
+  newPath.append(path.data(), path.size());
+  if (addBack)
+    newPath.push_back('/');
   return newPath;
 }
 

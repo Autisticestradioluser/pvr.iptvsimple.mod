@@ -14,6 +14,7 @@
 #include "data/EpgEntry.h"
 #include "data/EpgGenre.h"
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -46,6 +47,7 @@ namespace iptvsimple
     bool Init(int epgMaxPastDays, int epgMaxFutureDays);
 
     PVR_ERROR GetEPGForChannel(int channelUid, time_t epgWindowStart, time_t epgWindowEnd, kodi::addon::PVREPGTagsResultSet& results);
+    void SetMediaMergeDeferred(bool deferred);
     void SetEPGMaxPastDays(int epgMaxPastDays);
     void SetEPGMaxFutureDays(int epgMaxFutureDays);
     void Clear();
@@ -84,18 +86,21 @@ namespace iptvsimple
     int m_epgMaxFutureDays;
     long m_epgMaxPastDaysSeconds;
     long m_epgMaxFutureDaysSeconds;
+    bool m_mediaMergeDeferred{false};
+    bool m_mediaMergePending{false};
 
     iptvsimple::Channels& m_channels;
     iptvsimple::Media& m_media;
     std::vector<data::ChannelEpg> m_channelEpgs;
 
     // Lookup indexes for the channel EPGs, replacing the scans over every channel EPG that
-    // ran once per media entry. The keys are lowercased where the scan compared case-
-    // insensitively, and the first channel EPG with a key wins, as the scan returned the
-    // first match. Rebuilt whenever the channel EPGs are loaded.
-    std::unordered_map<std::string, size_t> m_epgByTvgIdIndex;
-    std::unordered_map<std::string, size_t> m_epgByDisplayNameIndex;
-    std::unordered_map<std::string, size_t> m_epgByM3UNameIndex;
+    // ran once per media entry. The keys are 64-bit hashes of the names (lowercased where
+    // the scan compared case-insensitively) to avoid allocating lowercase copies, and the
+    // first channel EPG with a key wins, as the scan returned the first match. Rebuilt
+    // whenever the channel EPGs are loaded.
+    std::unordered_map<uint64_t, size_t> m_epgByTvgIdIndex;
+    std::unordered_map<uint64_t, size_t> m_epgByDisplayNameIndex;
+    std::unordered_map<uint64_t, size_t> m_epgByM3UNameIndex;
     std::vector<iptvsimple::data::EpgGenre> m_genreMappings;
 
     kodi::addon::CInstancePVRClient* m_client;

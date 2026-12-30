@@ -134,6 +134,9 @@ private:
   std::atomic<bool> m_stopping{false};
   std::thread m_thread;
   std::mutex m_mutex;
+  // Guarded by m_mutex: a recordings transfer is in progress, so an instance reload must
+  // not replace the media being transferred mid-way.
+  bool m_recordingTransferActive{false};
   std::atomic_bool m_reloadChannelsGroupsAndEPG{false};
 
   WatchedFile m_watchedM3U;

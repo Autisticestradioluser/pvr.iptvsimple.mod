@@ -33,6 +33,7 @@ bool Channels::Init()
 void Channels::Clear()
 {
   m_channels.clear();
+  m_channelIndexByUniqueId.clear();
   m_channelsLoadFailed = false;
   m_currentChannelNumber = m_settings->GetStartChannelNumber();
 }
@@ -78,17 +79,21 @@ bool Channels::GetChannel(const kodi::addon::PVRChannel& channel, Channel& myCha
 
 bool Channels::GetChannel(int uniqueId, Channel& myChannel) const
 {
-  for (const auto& thisChannel : m_channels)
-  {
-    if (thisChannel.GetUniqueId() == uniqueId)
-    {
-      thisChannel.UpdateTo(myChannel);
+  const Channel* channel = GetChannelByUniqueId(uniqueId);
+  if (!channel)
+    return false;
 
-      return true;
-    }
-  }
+  channel->UpdateTo(myChannel);
+  return true;
+}
 
-  return false;
+const Channel* Channels::GetChannelByUniqueId(int uniqueId) const
+{
+  const auto it = m_channelIndexByUniqueId.find(uniqueId);
+  if (it == m_channelIndexByUniqueId.end() || it->second >= m_channels.size())
+    return nullptr;
+
+  return &m_channels[it->second];
 }
 
 bool Channels::AddChannel(Channel& channel, std::vector<int>& groupIdList, ChannelGroups& channelGroups, bool channelHadGroups)
@@ -116,7 +121,9 @@ bool Channels::AddChannel(Channel& channel, std::vector<int>& groupIdList, Chann
   if (!belongsToGroup && channelHadGroups)
     return false;
 
+  const int uniqueId = channel.GetUniqueId();
   m_channels.emplace_back(std::move(channel));
+  m_channelIndexByUniqueId.try_emplace(uniqueId, m_channels.size() - 1);
 
   m_currentChannelNumber++;
 
@@ -125,13 +132,7 @@ bool Channels::AddChannel(Channel& channel, std::vector<int>& groupIdList, Chann
 
 Channel* Channels::GetChannel(int uniqueId)
 {
-  for (auto& myChannel : m_channels)
-  {
-    if (myChannel.GetUniqueId() == uniqueId)
-      return &myChannel;
-  }
-
-  return nullptr;
+  return const_cast<Channel*>(GetChannelByUniqueId(uniqueId));
 }
 
 const Channel* Channels::FindChannel(const std::string& id, const std::string& displayName) const

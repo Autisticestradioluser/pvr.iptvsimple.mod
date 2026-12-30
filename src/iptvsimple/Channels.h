@@ -12,6 +12,7 @@
 
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include <kodi/addon-instance/pvr/Channels.h>
@@ -39,6 +40,7 @@ namespace iptvsimple
 
     bool AddChannel(iptvsimple::data::Channel& channel, std::vector<int>& groupIdList, iptvsimple::ChannelGroups& channelGroups, bool channelHadGroups);
     iptvsimple::data::Channel* GetChannel(int uniqueId);
+    const iptvsimple::data::Channel* GetChannelByUniqueId(int uniqueId) const;
     const iptvsimple::data::Channel* FindChannel(const std::string& id, const std::string& displayName) const;
     const std::vector<data::Channel>& GetChannelsList() const { return m_channels; }
     void Clear();
@@ -53,6 +55,9 @@ namespace iptvsimple
     bool m_channelsLoadFailed = false;
 
     std::vector<iptvsimple::data::Channel> m_channels;
+
+    // First channel index for each unique id, as the linear scans returned the first match.
+    std::unordered_map<int, size_t> m_channelIndexByUniqueId;
 
     std::shared_ptr<iptvsimple::InstanceSettings> m_settings;
   };

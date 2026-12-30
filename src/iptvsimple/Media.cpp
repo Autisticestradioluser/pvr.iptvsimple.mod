@@ -449,7 +449,7 @@ void UpdateToKodiRecording(const MediaRecord& rec,
                            const std::shared_ptr<InstanceSettings>& settings,
                            kodi::addon::PVRRecording& left)
 {
-  left.SetTitle(MediaEntry::CreateTitle(std::string(rec.title), rec.seasonNumber, rec.episodeNumber, settings));
+  left.SetTitle(MediaEntry::CreateTitle(rec.title, rec.seasonNumber, rec.episodeNumber, settings));
   if (!rec.plotOutline.empty())
     left.SetPlotOutline(std::string(rec.plotOutline));
   if (!rec.plot.empty())
@@ -489,15 +489,20 @@ void UpdateToKodiRecording(const MediaRecord& rec,
     left.SetChannelType(PVR_RECORDING_CHANNEL_TYPE_TV);
   left.SetSizeInBytes(rec.sizeInBytes);
 
-  std::string newDirectory = MediaEntry::FixPath(std::string(rec.directory));
+  std::string newDirectory = MediaEntry::FixPath(rec.directory);
   if (settings->GroupMediaByTitle() && isInVirtualMediaEntryFolder)
   {
-    const std::string folderTitle(rec.folderTitle);
-    if (!MediaEntry::LastPathSegmentEquals(newDirectory, folderTitle))
-      newDirectory = StringUtils::Format("%s%s/", newDirectory.c_str(), folderTitle.c_str());
+    if (!MediaEntry::LastPathSegmentEquals(newDirectory, rec.folderTitle))
+    {
+      newDirectory.append(rec.folderTitle.data(), rec.folderTitle.size());
+      newDirectory.push_back('/');
+    }
 
     if (settings->GroupMediaBySeason() && rec.seasonNumber != EPG_TAG_INVALID_SERIES_EPISODE)
-      newDirectory = StringUtils::Format("%s%s/", newDirectory.c_str(), MediaEntry::GetSeasonPrefix(rec.seasonNumber).c_str());
+    {
+      newDirectory.append(MediaEntry::GetSeasonPrefix(rec.seasonNumber));
+      newDirectory.push_back('/');
+    }
   }
 
   left.SetDirectory(newDirectory);

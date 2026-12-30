@@ -15,6 +15,7 @@
 #include <memory>
 #include <regex>
 #include <string>
+#include <string_view>
 
 #include <kodi/addon-instance/pvr/Recordings.h>
 
@@ -113,10 +114,10 @@ namespace iptvsimple
       };
 
       static std::string ExtractFolderTitle(const std::string& title);
-      static std::string FixPath(const std::string& path);
+      static std::string FixPath(std::string_view path);
       static std::string GetSeasonPrefix(int seasonNumber);
-      static std::string CreateTitle(const std::string& title, int seasonNumber, int episodeNumber, std::shared_ptr<InstanceSettings> settings);
-      static bool LastPathSegmentEquals(const std::string& directory, const std::string& title);
+      static std::string CreateTitle(std::string_view title, int seasonNumber, int episodeNumber, std::shared_ptr<InstanceSettings> settings);
+      static bool LastPathSegmentEquals(std::string_view directory, std::string_view title);
 
     private:
       std::string m_mediaEntryId;

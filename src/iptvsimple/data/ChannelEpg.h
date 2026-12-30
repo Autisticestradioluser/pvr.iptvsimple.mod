@@ -40,8 +40,12 @@ namespace iptvsimple
       void SetIconPath(const std::string& value) { m_iconPath = value; }
 
       std::map<time_t, EpgEntry>& GetEpgEntries() { return m_epgEntries; }
+      time_t GetMaxDuration() const { return m_maxDuration; }
       void AddEpgEntry(const EpgEntry& epgEntry)
       {
+        const time_t duration = epgEntry.GetEndTime() - epgEntry.GetStartTime();
+        if (duration > m_maxDuration)
+          m_maxDuration = duration;
         m_epgEntries[epgEntry.GetStartTime()] = epgEntry;
       }
 
@@ -53,6 +57,7 @@ namespace iptvsimple
       std::vector<DisplayNamePair> m_displayNames;
       std::string m_iconPath;
       std::map<time_t, EpgEntry> m_epgEntries;
+      time_t m_maxDuration{0};
     };
   } //namespace data
 } //namespace iptvsimple

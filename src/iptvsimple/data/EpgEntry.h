@@ -52,7 +52,7 @@ namespace iptvsimple
                       int epgWindowsStart, int epgWindowsEnd, int minShiftTime, int maxShiftTime);
 
     private:
-      bool SetEpgGenre(std::vector<EpgGenre> genreMappings);
+      bool SetEpgGenre(const std::vector<EpgGenre>& genreMappings);
       bool ParseEpisodeNumberInfo(std::vector<std::pair<std::string, std::string>>& episodeNumbersList);
       bool ParseXmltvNsEpisodeNumberInfo(const std::string& episodeNumberString);
       bool ParseOnScreenEpisodeNumberInfo(const std::string& episodeNumberString);
